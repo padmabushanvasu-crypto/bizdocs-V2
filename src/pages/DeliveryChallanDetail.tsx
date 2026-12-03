@@ -45,6 +45,9 @@ import {
 import { DcInvoiceStatusBadge } from "@/components/DcInvoiceStatusBadge";
 import { logAudit } from "@/lib/audit-api";
 import { useAuth } from "@/hooks/useAuth";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { SafePanel } from "@/components/SafePanel";
+import { DocumentFlowPanel } from "@/components/DocumentFlowPanel";
 import { useCanEdit } from "@/hooks/useCanEdit";
 
 const DELETION_REASONS_DC_DETAIL = [
@@ -163,7 +166,8 @@ export default function DeliveryChallanDetail() {
     setJcDialogOpen(true);
   };
 
-  const { data: dc, isLoading } = useQuery({
+  const newUx = useFeatureFlag("newux");
+  const { data: dc, isLoading, dataUpdatedAt: dcLoadedAt } = useQuery({
     queryKey: ["delivery-challan", id],
     queryFn: () => fetchDeliveryChallan(id!),
     enabled: !!id,
@@ -1094,6 +1098,15 @@ export default function DeliveryChallanDetail() {
           )}
         </div>
       </div>
+
+      {/* New layout only (?newux=on): read-only document flow. Off by default. */}
+      {newUx && id && (
+        <div className="no-print print:hidden">
+          <SafePanel name="document flow">
+            <DocumentFlowPanel type="dc" id={id} status={dc.status} refreshKey={dcLoadedAt} />
+          </SafePanel>
+        </div>
+      )}
 
       {/* Job Card reminder banner — shown when DC is issued but no Job Cards created yet */}
       {dc.status === "issued" && isJobWorkDC && dcJobCardCount === 0 && (
