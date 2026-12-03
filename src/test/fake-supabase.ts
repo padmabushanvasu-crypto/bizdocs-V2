@@ -67,3 +67,33 @@ export function hasCall(q: RecordedQuery, method: string, firstArg?: unknown, se
       (secondArg === undefined || c.args[1] === secondArg)
   );
 }
+
+/**
+ * Applies the recorded eq / in / is(null) / lt / gt / like filters to a row
+ * list, so a test can hold one small dataset and let each query select from
+ * it the way the database would. Other calls (select, order, range) are ignored
+ * here; range is applied by the fake itself.
+ */
+export function applyFilters<T extends Record<string, unknown>>(q: RecordedQuery, rows: T[]): T[] {
+  let out = rows;
+  for (const c of q.calls) {
+    const [col, val] = c.args as [string, unknown];
+    if (c.method === "eq") out = out.filter((r) => r[col] === val);
+    else if (c.method === "in") out = out.filter((r) => (val as unknown[]).includes(r[col]));
+    else if (c.method === "is" && val === null) out = out.filter((r) => r[col] == null);
+    else if (c.method === "lt") out = out.filter((r) => r[col] != null && (r[col] as string | number) < (val as string | number));
+    else if (c.method === "gt") out = out.filter((r) => r[col] != null && (r[col] as string | number) > (val as string | number));
+    else if (c.method === "like" || c.method === "ilike") {
+      const pattern = String(val);
+      const needle = pattern.replace(/%/g, "").toLowerCase();
+      out = out.filter((r) => {
+        const v = String(r[col] ?? "").toLowerCase();
+        if (pattern.startsWith("%") && pattern.endsWith("%")) return v.includes(needle);
+        if (pattern.startsWith("%")) return v.endsWith(needle);
+        if (pattern.endsWith("%")) return v.startsWith(needle);
+        return v === needle;
+      });
+    }
+  }
+  return out;
+}
