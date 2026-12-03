@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ChevronLeft, RefreshCw, ShieldCheck } from "lucide-react";
 import { CONTROLS, resolveControlsCompany, type ControlResult, type ControlStatus } from "@/lib/controls-api";
+import { StatusChip, type StatusTone } from "@/components/StatusChip";
 
 // Controls — read-only health checks for admin and finance. This page only
 // reads. It has no button that posts, reconciles or runs a check; Refresh
@@ -11,12 +12,12 @@ import { CONTROLS, resolveControlsCompany, type ControlResult, type ControlStatu
 
 const VISIBLE_ROWS = 50;
 
-const STATUS_STYLE: Record<ControlStatus | "error" | "loading", { label: string; className: string }> = {
-  clean: { label: "Clean", className: "bg-green-50 text-green-700 border-green-200" },
-  attention: { label: "Needs attention", className: "bg-red-100 text-red-700 border-red-200" },
-  unknown: { label: "Not known", className: "bg-amber-100 text-amber-700 border-amber-200" },
-  error: { label: "Could not check", className: "bg-amber-100 text-amber-700 border-amber-200" },
-  loading: { label: "Checking…", className: "bg-slate-100 text-slate-500 border-slate-200" },
+const STATUS_STYLE: Record<ControlStatus | "error" | "loading", { label: string; tone: StatusTone }> = {
+  clean: { label: "Clean", tone: "done" },
+  attention: { label: "Needs attention", tone: "problem" },
+  unknown: { label: "Not known", tone: "waiting" },
+  error: { label: "Could not check", tone: "waiting" },
+  loading: { label: "Checking…", tone: "draft" },
 };
 
 export default function Controls() {
@@ -111,9 +112,7 @@ export default function Controls() {
                       {r.data && (
                         <span className="text-sm font-mono tabular-nums text-slate-700 whitespace-nowrap">{r.data.found}</span>
                       )}
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border whitespace-nowrap ${style.className}`}>
-                        {style.label}
-                      </span>
+                      <StatusChip tone={style.tone} label={style.label} />
                       {rows.length > 0 && (
                         <button
                           type="button"
