@@ -13,6 +13,9 @@ const FILES: { file: string; display: boolean }[] = [
   { file: "src/lib/route-labels.ts", display: true },
   { file: "src/components/AppBreadcrumbs.tsx", display: true },
   { file: "src/components/StockAlertsFlowView.tsx", display: true },
+  { file: "src/lib/document-flow-api.ts", display: false },
+  { file: "src/components/DocumentFlowPanel.tsx", display: true },
+  { file: "src/components/DocumentFlowView.tsx", display: true },
 ];
 
 const FORBIDDEN = [/\.insert\s*\(/, /\.update\s*\(/, /\.delete\s*\(/, /\.upsert\s*\(/, /\.rpc\s*\(/];
@@ -33,4 +36,13 @@ describe("The new layout is read-only", () => {
       });
     }
   }
+
+  it("document-flow-api.ts reads only the listed tables", () => {
+    const source = read("src/lib/document-flow-api.ts");
+    const tables = [...source.matchAll(/\.from\(\s*["'`]([a-z_]+)["'`]/g)].map((m) => m[1]);
+    const viaConfig = [...source.matchAll(/lineTable:\s*"([a-z_]+)"/g)].map((m) => m[1]);
+    expect([...new Set([...tables, ...viaConfig])].sort()).toEqual(["dc_line_items", "grn_line_items", "grns", "items", "stock_ledger"]);
+    // Balances come only from v_stock_ledger / v_stock_current, never from here.
+    expect(/balance_qty/.test(source.replace(/\/\/.*$/gm, ""))).toBe(false);
+  });
 });
