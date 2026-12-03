@@ -7,7 +7,7 @@ import { getRoleAccess, type AppRole } from "@/lib/role-access";
 const OTHER_ROLES: AppRole[] = ["purchase_team", "inward_team", "qc_team", "storekeeper", "assembly_team"];
 
 describe("access to the new pages", () => {
-  for (const page of ["controls"]) {
+  for (const page of ["controls", "trace"]) {
     it(`${page}: admin and finance can view`, () => {
       expect(getRoleAccess("admin", page).canView).toBe(true);
       expect(getRoleAccess("finance", page).canView).toBe(true);

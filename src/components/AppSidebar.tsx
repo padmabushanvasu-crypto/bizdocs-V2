@@ -39,6 +39,7 @@ import {
   MapPin,
   Recycle,
   ShieldCheck,
+  Waypoints,
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -176,6 +177,7 @@ const ALL_SEARCH_ITEMS: { title: string; url: string }[] = [
   { title: "Processor Invoices", url: "/processor-invoices" },
   { title: "Processor Invoice Reports", url: "/processor-invoice-reports" },
   { title: "Controls", url: "/controls" },
+  { title: "Trace", url: "/trace" },
   { title: "Vendor Scorecards", url: "/vendor-scorecards" },
   { title: "Parties", url: "/parties" },
   { title: "Items", url: "/items" },
@@ -198,7 +200,7 @@ const GROUP_PATHS: Record<string, string[]> = {
   "PRODUCTION & JOB WORK": ["/job-works", "/wip-register", "/sub-assembly-work-orders", "/finished-good-work-orders", "/rm-conversions"],
   "INVENTORY & STORES":    ["/stock-register", "/inventory-ledger", "/opening-stock", "/storekeeper", "/store-locator", "/physical-count", "/physical-count/approvals", "/consumables", "/scrap-register"],
   "DISPATCH":              ["/ready-to-dispatch", "/dispatch-records", "/serial-numbers", "/fat-certificates"],
-  "FINANCE & COMPLIANCE":  ["/gst-reports", "/processor-invoices", "/processor-invoice-reports", "/controls"],
+  "FINANCE & COMPLIANCE":  ["/gst-reports", "/processor-invoices", "/processor-invoice-reports", "/controls", "/trace"],
   "MASTERS & SETUP":       ["/items", "/bill-of-materials", "/jig-master", "/assets-register", "/settings"],
 };
 
@@ -995,6 +997,12 @@ export function AppSidebar() {
       title: "Controls",
       url: "/controls",
       icon: ShieldCheck,
+      allowedRoles: ['admin', 'finance'],
+    },
+    {
+      title: "Trace",
+      url: "/trace",
+      icon: Waypoints,
       allowedRoles: ['admin', 'finance'],
     },
   ];

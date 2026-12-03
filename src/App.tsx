@@ -76,6 +76,7 @@ import NotFound from "@/pages/NotFound";
 import ComponentJourney from "@/pages/ComponentJourney";
 import ItemFlowPage from "@/pages/ItemFlowPage";
 import Controls from "@/pages/Controls";
+import Trace from "@/pages/Trace";
 import { applyFlagFromUrl } from "@/lib/feature-flags";
 import JigMaster from "@/pages/JigMaster";
 import SubAssemblyWorkOrders from "@/pages/SubAssemblyWorkOrders";
@@ -220,6 +221,7 @@ const App = () => (
 
               {/* Read-only checks. "controls" is in no role map, so only admin and finance pass the guard. */}
               <Route path="/controls" element={<PageGuard page="controls"><Controls /></PageGuard>} />
+              <Route path="/trace" element={<PageGuard page="trace"><Trace /></PageGuard>} />
 
               <Route path="/bill-of-materials" element={<PageGuard page="bill-of-materials"><BillOfMaterials /></PageGuard>} />
 

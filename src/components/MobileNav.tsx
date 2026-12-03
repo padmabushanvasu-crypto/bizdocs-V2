@@ -31,6 +31,7 @@ import {
   MapPin,
   Recycle,
   ShieldCheck,
+  Waypoints,
 } from "lucide-react";
 import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { cn } from "@/lib/utils";
@@ -114,6 +115,7 @@ const MORE_GROUPS: MoreGroup[] = [
       { label: "Processor Invoices", to: "/processor-invoices", icon: FileText, allowedRoles: ['admin', 'finance'] },
       { label: "Processor Invoice Reports", to: "/processor-invoice-reports", icon: BarChart3, allowedRoles: ['admin', 'finance'] },
       { label: "Controls", to: "/controls", icon: ShieldCheck, allowedRoles: ['admin', 'finance'] },
+      { label: "Trace", to: "/trace", icon: Waypoints, allowedRoles: ['admin', 'finance'] },
       { label: "Open Items", to: "/open-items", icon: FileText },
       { label: "Reorder Alerts", to: "/reorder-intelligence", icon: TrendingDown },
       { label: "Reorder Rules", to: "/reorder-rules", icon: RotateCcw },
