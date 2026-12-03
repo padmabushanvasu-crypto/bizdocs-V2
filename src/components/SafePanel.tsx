@@ -9,6 +9,11 @@ import * as Sentry from "@sentry/react";
 interface Props {
   name: string;
   children: React.ReactNode;
+  /**
+   * Shown under the note when the panel fails. Used where the panel replaces
+   * an existing view, so the existing view comes back instead of a blank area.
+   */
+  fallback?: React.ReactNode;
 }
 interface State {
   failed: boolean;
@@ -32,10 +37,17 @@ export class SafePanel extends React.Component<Props, State> {
 
   render() {
     if (this.state.failed) {
-      return (
+      const note = (
         <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="note">
           The {this.props.name} panel could not be shown. The rest of this page is not affected.
         </p>
+      );
+      if (this.props.fallback === undefined) return note;
+      return (
+        <>
+          {note}
+          {this.props.fallback}
+        </>
       );
     }
     return this.props.children;
