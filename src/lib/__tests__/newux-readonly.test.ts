@@ -16,6 +16,7 @@ const FILES: { file: string; display: boolean }[] = [
   { file: "src/lib/document-flow-api.ts", display: false },
   { file: "src/components/DocumentFlowPanel.tsx", display: true },
   { file: "src/components/DocumentFlowView.tsx", display: true },
+  { file: "src/components/DcItemsWherePanel.tsx", display: true },
 ];
 
 const FORBIDDEN = [/\.insert\s*\(/, /\.update\s*\(/, /\.delete\s*\(/, /\.upsert\s*\(/, /\.rpc\s*\(/];
