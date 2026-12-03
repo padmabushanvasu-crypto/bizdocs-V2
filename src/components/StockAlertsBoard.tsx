@@ -36,10 +36,12 @@ import { fetchItems } from "@/lib/items-api";
 import { fetchBomVariants } from "@/lib/bom-api";
 import { createAssemblyWorkOrder } from "@/lib/production-api";
 import { UserQtyFields, useBomUserQtyLines, userQtyError, toUserQtys, type UserQtyValues } from "@/components/UserQtyFields";
-import { applyFlagFromUrl } from "@/lib/feature-flags";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { fetchItemFlows } from "@/lib/item-flow-api";
 import { ItemFlowTrack } from "@/components/ItemFlowTrack";
 import { ItemFlowPanel } from "@/components/ItemFlowPanel";
+import { StockAlertsFlowView } from "@/components/StockAlertsFlowView";
+import { SafePanel } from "@/components/SafePanel";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -444,7 +446,13 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
   // dashboard copy of this board never reads the switch. Read-only: it adds
   // one display column and a side panel; no existing column, filter, action
   // or export changes. Keyed on dataUpdatedAt so Refresh reloads it too.
-  const [itemFlowOn] = useState(() => fullHeight && applyFlagFromUrl("itemflow", window.location.search));
+  const itemFlowFlag = useFeatureFlag("itemflow");
+  const newUxFlag = useFeatureFlag("newux");
+  const itemFlowOn = fullHeight && itemFlowFlag;
+  // New layout (?newux=on / ?newux=off): the same alerts in four columns with
+  // the route fixed on the right. Same rows, filters, actions and export; if
+  // it ever fails to draw, the table below is shown instead.
+  const newUxOn = fullHeight && newUxFlag;
   const [flowPanelRowId, setFlowPanelRowId] = useState<string | null>(null);
   const { data: flowData, isLoading: flowsLoading, error: flowsError } = useQuery({
     queryKey: ["item-flows", companyId, dataUpdatedAt],
@@ -597,14 +605,63 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
     exportToExcel(data, columns, `Reorder_${view.slug}_${date}.xlsx`, "Reorder Alerts");
   };
 
+  // The action for one alert row — the same element in the table and in the
+  // new layout, so there is one place that starts a PO or a work order.
+  const renderAction = (row: StockAlertBoardRow) => {
+    const raisePO   = needsPO(row.item_type);
+    const startProd = needsProduction(row.item_type);
+    return (
+row.actionedWith === "PO" ? (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-green-200 bg-green-50 text-green-700 text-xs font-semibold">
+              <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
+              PO Raised
+            </span>
+          ) : row.actionedWith === "WO" ? (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-blue-700 text-xs font-semibold">
+              <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
+              In Production
+            </span>
+          ) : raisePO ? (
+            <Button
+              size="sm"
+              variant="destructive"
+              className="h-7 text-xs px-3"
+              onClick={() =>
+                navigate("/purchase-orders/new", {
+                  state: {
+                    prefill_items: [{
+                      item_id: row.id,
+                      description: row.item_name,
+                      qty: Math.max(1, Math.ceil(row.shortage)),
+                      unit: "NOS",
+                    }],
+                  },
+                })
+              }
+            >
+              Raise PO
+            </Button>
+          ) : startProd ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs px-3 border-emerald-300 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+              onClick={() => openWoDialog(row)}
+            >
+              Start Production
+            </Button>
+          ) : (
+            <span className="text-xs text-slate-400">—</span>
+          )
+    );
+  };
+
   // Shared row renderer for both the main table and the collapsed
   // covered-by-PO section — `muted` dims a covered-by-PO row so it reads as
   // lower-priority without hiding its data.
   const renderAlertRow = (row: StockAlertBoardRow, idx: number, muted: boolean) => {
     const { label: typeLabel, className: typeCls } = itemTypeBadge(row.item_type);
     const { label: severityLabel, className: severityCls } = severityBadge(row.severity);
-    const raisePO   = needsPO(row.item_type);
-    const startProd = needsProduction(row.item_type);
 
     return (
       <tr
@@ -654,48 +711,7 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
           </td>
         )}
         <td className="px-4 py-2 text-center">
-          {row.actionedWith === "PO" ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-green-200 bg-green-50 text-green-700 text-xs font-semibold">
-              <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
-              PO Raised
-            </span>
-          ) : row.actionedWith === "WO" ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-blue-700 text-xs font-semibold">
-              <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
-              In Production
-            </span>
-          ) : raisePO ? (
-            <Button
-              size="sm"
-              variant="destructive"
-              className="h-7 text-xs px-3"
-              onClick={() =>
-                navigate("/purchase-orders/new", {
-                  state: {
-                    prefill_items: [{
-                      item_id: row.id,
-                      description: row.item_name,
-                      qty: Math.max(1, Math.ceil(row.shortage)),
-                      unit: "NOS",
-                    }],
-                  },
-                })
-              }
-            >
-              Raise PO
-            </Button>
-          ) : startProd ? (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 text-xs px-3 border-emerald-300 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
-              onClick={() => openWoDialog(row)}
-            >
-              Start Production
-            </Button>
-          ) : (
-            <span className="text-xs text-slate-400">—</span>
-          )}
+          {renderAction(row)}
         </td>
         <td className="px-4 py-2 font-mono text-xs text-slate-600">
           {row.po_numbers ? (
@@ -707,6 +723,62 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
       </tr>
     );
   };
+
+  const alertsTable = (
+          <div className={`relative overflow-x-auto ${fullHeight ? "flex-1 min-h-[360px] overflow-y-auto" : "max-h-80 overflow-y-auto"}`}>
+            <table className="w-full text-sm border-collapse">
+              <thead>
+                <tr>
+                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-32 border-b border-slate-200">Item Code</th>
+                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide border-b border-slate-200">Item Name</th>
+                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-32 border-b border-slate-200">Type</th>
+                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-32 border-b border-slate-200">Severity</th>
+                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-28 border-b border-slate-200">Current Stock</th>
+                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-24 border-b border-slate-200">Min Stock</th>
+                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-24 border-b border-slate-200">Aimed Qty</th>
+                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-24 border-b border-slate-200">Shortage</th>
+                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-28 border-b border-slate-200">Suggested Reorder</th>
+                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-24 border-b border-slate-200">On Order</th>
+                  {itemFlowOn && (
+                    <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide min-w-[300px] border-b border-slate-200">Process Flow</th>
+                  )}
+                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-center text-xs font-semibold text-slate-500 uppercase tracking-wide w-36 border-b border-slate-200">Action</th>
+                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-32 border-b border-slate-200">PO No.</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={tableColCount} className="px-4 py-8 text-center text-sm text-slate-400">
+                      No items match this filter.
+                    </td>
+                  </tr>
+                ) : (
+                  <>
+                    {visibleRows.map((row, idx) => renderAlertRow(row, idx, false))}
+                    {coveredByPoRows.length > 0 && (
+                      <>
+                        <tr className="bg-slate-50 border-b border-slate-100">
+                          <td colSpan={tableColCount} className="px-4 py-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setShowCoveredByPO((v) => !v)}
+                              className="flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-800"
+                            >
+                              <span className={`transition-transform ${showCoveredByPO ? "rotate-90" : ""}`}>›</span>
+                              {showCoveredByPO ? "Hide" : "Show"} {coveredByPoRows.length} item{coveredByPoRows.length !== 1 ? "s" : ""} covered by an open PO
+                            </button>
+                          </td>
+                        </tr>
+                        {showCoveredByPO && coveredByPoRows.map((row, idx) => renderAlertRow(row, idx, true))}
+                      </>
+                    )}
+                  </>
+                )}
+              </tbody>
+            </table>
+          </div>
+  );
 
   return (
     <>
@@ -833,59 +905,22 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
             <p className="text-xs text-slate-400 mt-1">No items are below their minimum stock threshold</p>
           </div>
         ) : (
-          <div className={`relative overflow-x-auto ${fullHeight ? "flex-1 min-h-[360px] overflow-y-auto" : "max-h-80 overflow-y-auto"}`}>
-            <table className="w-full text-sm border-collapse">
-              <thead>
-                <tr>
-                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-32 border-b border-slate-200">Item Code</th>
-                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide border-b border-slate-200">Item Name</th>
-                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-32 border-b border-slate-200">Type</th>
-                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-32 border-b border-slate-200">Severity</th>
-                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-28 border-b border-slate-200">Current Stock</th>
-                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-24 border-b border-slate-200">Min Stock</th>
-                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-24 border-b border-slate-200">Aimed Qty</th>
-                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-24 border-b border-slate-200">Shortage</th>
-                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-28 border-b border-slate-200">Suggested Reorder</th>
-                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-24 border-b border-slate-200">On Order</th>
-                  {itemFlowOn && (
-                    <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide min-w-[300px] border-b border-slate-200">Process Flow</th>
-                  )}
-                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-center text-xs font-semibold text-slate-500 uppercase tracking-wide w-36 border-b border-slate-200">Action</th>
-                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-32 border-b border-slate-200">PO No.</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={tableColCount} className="px-4 py-8 text-center text-sm text-slate-400">
-                      No items match this filter.
-                    </td>
-                  </tr>
-                ) : (
-                  <>
-                    {visibleRows.map((row, idx) => renderAlertRow(row, idx, false))}
-                    {coveredByPoRows.length > 0 && (
-                      <>
-                        <tr className="bg-slate-50 border-b border-slate-100">
-                          <td colSpan={tableColCount} className="px-4 py-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setShowCoveredByPO((v) => !v)}
-                              className="flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-800"
-                            >
-                              <span className={`transition-transform ${showCoveredByPO ? "rotate-90" : ""}`}>›</span>
-                              {showCoveredByPO ? "Hide" : "Show"} {coveredByPoRows.length} item{coveredByPoRows.length !== 1 ? "s" : ""} covered by an open PO
-                            </button>
-                          </td>
-                        </tr>
-                        {showCoveredByPO && coveredByPoRows.map((row, idx) => renderAlertRow(row, idx, true))}
-                      </>
-                    )}
-                  </>
-                )}
-              </tbody>
-            </table>
-          </div>
+          newUxOn ? (
+            <SafePanel name="new stock alerts layout" fallback={alertsTable}>
+              <StockAlertsFlowView
+                rows={visibleRows}
+                coveredRows={coveredByPoRows}
+                showCovered={showCoveredByPO}
+                onToggleCovered={() => setShowCoveredByPO((v) => !v)}
+                flows={flowData?.flows}
+                flowsLoading={flowsLoading}
+                flowError={flowErrorText}
+                asOf={flowData?.asOf ?? null}
+                typeLabel={(t) => ITEM_TYPE_LABELS[t] ?? t}
+                renderAction={renderAction}
+              />
+            </SafePanel>
+          ) : alertsTable
         )}
       </div>
 

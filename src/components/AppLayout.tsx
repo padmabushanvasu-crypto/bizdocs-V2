@@ -14,6 +14,9 @@ import { useTheme } from "@/hooks/useTheme";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
 import { FOCUSED_ROLES, FOCUSED_ROLE_REDIRECT, ROLE_LABELS } from "@/lib/roles";
 import type { AppRole } from "@/lib/roles";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { AppBreadcrumbs } from "@/components/AppBreadcrumbs";
+import { SafePanel } from "@/components/SafePanel";
 
 export function AppLayout() {
   const { user, profile, signOut, role } = useAuth();
@@ -21,6 +24,9 @@ export function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [showChangePassword, setShowChangePassword] = useState(false);
+  // New layout switch (off by default, per browser). Also reads ?newux=on|off
+  // from the address on every page, so the switch works from anywhere.
+  const newUx = useFeatureFlag("newux");
 
   // Radix dialogs occasionally leave pointer-events: none on document.body
   // (and a data-scroll-locked attribute) when they close mid-navigation —
@@ -157,6 +163,11 @@ export function AppLayout() {
 
           <main className="flex-1 overflow-hidden bg-white">
             <div className="pointer-events-auto h-full overflow-y-auto pb-24">
+              {newUx && (
+                <SafePanel name="breadcrumb">
+                  <AppBreadcrumbs />
+                </SafePanel>
+              )}
               <Outlet />
             </div>
           </main>

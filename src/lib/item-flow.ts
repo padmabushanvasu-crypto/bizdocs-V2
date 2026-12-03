@@ -73,6 +73,8 @@ export interface FlowStep {
 
 export interface ItemFlow {
   hasOwnRoute: boolean;
+  /** The item's own unit, as recorded on the item. Empty when none is recorded. */
+  unit: string;
   steps: FlowStep[];
   /** Material that exists but cannot be tied to one step. Never guessed onto the route. */
   other: FlowPosition[];
@@ -296,5 +298,5 @@ export function buildItemFlow(input: ItemFlowInput): ItemFlow {
     }
   }
 
-  return { hasOwnRoute, steps, other, summary, routeNote };
+  return { hasOwnRoute, unit, steps, other, summary, routeNote };
 }
