@@ -36,6 +36,10 @@ import { fetchItems } from "@/lib/items-api";
 import { fetchBomVariants } from "@/lib/bom-api";
 import { createAssemblyWorkOrder } from "@/lib/production-api";
 import { UserQtyFields, useBomUserQtyLines, userQtyError, toUserQtys, type UserQtyValues } from "@/components/UserQtyFields";
+import { applyFlagFromUrl } from "@/lib/feature-flags";
+import { fetchItemFlows } from "@/lib/item-flow-api";
+import { ItemFlowTrack } from "@/components/ItemFlowTrack";
+import { ItemFlowPanel } from "@/components/ItemFlowPanel";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -424,7 +428,7 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
   // production_started/all) match.
   const [showCoveredByPO, setShowCoveredByPO] = useState(false);
 
-  const { data: alertData, isLoading, refetch, isFetching } = useQuery({
+  const { data: alertData, isLoading, refetch, isFetching, dataUpdatedAt } = useQuery({
     queryKey: ["stock-alerts-board", companyId],
     queryFn: () => fetchStockAlertBoard(companyId),
     staleTime: 30_000,
@@ -433,6 +437,28 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
   });
   const rows = alertData?.rows ?? [];
   const atMaxStockCount = alertData?.atMaxStockCount ?? 0;
+
+  // ── Item flow (process-flow column) ───────────────────────────────────────
+  // OFF by default. Only the full-height Reorder Alerts page can show it, and
+  // only in a browser that switched it on (?itemflow=on / ?itemflow=off). The
+  // dashboard copy of this board never reads the switch. Read-only: it adds
+  // one display column and a side panel; no existing column, filter, action
+  // or export changes. Keyed on dataUpdatedAt so Refresh reloads it too.
+  const [itemFlowOn] = useState(() => fullHeight && applyFlagFromUrl("itemflow", window.location.search));
+  const [flowPanelRowId, setFlowPanelRowId] = useState<string | null>(null);
+  const { data: flowData, isLoading: flowsLoading, error: flowsError } = useQuery({
+    queryKey: ["item-flows", companyId, dataUpdatedAt],
+    queryFn: () => fetchItemFlows(rows),
+    enabled: itemFlowOn && !!companyId && rows.length > 0,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+    // Keep the last loaded flows on screen while Refresh reloads them.
+    placeholderData: (previous) => previous,
+  });
+  const flowErrorText = flowsError ? (flowsError instanceof Error ? flowsError.message : String(flowsError)) : null;
+  const flowPanelRow = flowPanelRowId ? rows.find((r) => r.id === flowPanelRowId) ?? null : null;
+  const tableColCount = itemFlowOn ? 13 : 12;
 
   // Items for WO dialog dropdown (only fetched when dialog is open)
   const { data: itemsData } = useQuery({
@@ -616,6 +642,17 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
         <td className="px-4 py-2 text-right font-mono text-sm tabular-nums text-slate-500">
           {row.on_order_qty > 0 ? formatNumber(row.on_order_qty) : "—"}
         </td>
+        {itemFlowOn && (
+          <td className="px-4 py-2 align-top min-w-[300px]">
+            <ItemFlowTrack
+              flow={flowData?.flows.get(row.id)}
+              loading={flowsLoading}
+              error={flowErrorText}
+              itemLabel={`${row.item_code} ${row.item_name}`}
+              onOpen={() => setFlowPanelRowId(row.id)}
+            />
+          </td>
+        )}
         <td className="px-4 py-2 text-center">
           {row.actionedWith === "PO" ? (
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-green-200 bg-green-50 text-green-700 text-xs font-semibold">
@@ -810,6 +847,9 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
                   <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-24 border-b border-slate-200">Shortage</th>
                   <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-28 border-b border-slate-200">Suggested Reorder</th>
                   <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-24 border-b border-slate-200">On Order</th>
+                  {itemFlowOn && (
+                    <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide min-w-[300px] border-b border-slate-200">Process Flow</th>
+                  )}
                   <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-center text-xs font-semibold text-slate-500 uppercase tracking-wide w-36 border-b border-slate-200">Action</th>
                   <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-32 border-b border-slate-200">PO No.</th>
                 </tr>
@@ -817,7 +857,7 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
               <tbody>
                 {filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="px-4 py-8 text-center text-sm text-slate-400">
+                    <td colSpan={tableColCount} className="px-4 py-8 text-center text-sm text-slate-400">
                       No items match this filter.
                     </td>
                   </tr>
@@ -827,7 +867,7 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
                     {coveredByPoRows.length > 0 && (
                       <>
                         <tr className="bg-slate-50 border-b border-slate-100">
-                          <td colSpan={12} className="px-4 py-1.5">
+                          <td colSpan={tableColCount} className="px-4 py-1.5">
                             <button
                               type="button"
                               onClick={() => setShowCoveredByPO((v) => !v)}
@@ -848,6 +888,17 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
           </div>
         )}
       </div>
+
+      {itemFlowOn && (
+        <ItemFlowPanel
+          open={!!flowPanelRow}
+          onOpenChange={(open) => { if (!open) setFlowPanelRowId(null); }}
+          itemCode={flowPanelRow?.item_code ?? ""}
+          itemName={flowPanelRow?.item_name ?? ""}
+          flow={flowPanelRow ? flowData?.flows.get(flowPanelRow.id) : undefined}
+          asOf={flowData?.asOf ?? null}
+        />
+      )}
 
       {/* ── Work Order Dialog ──────────────────────────────────────────────── */}
       <Dialog open={woDialogOpen} onOpenChange={(open) => { if (!open) closeWoDialog(); }}>
