@@ -74,6 +74,8 @@ import AuditLog from "@/pages/AuditLog";
 import HowToUse from "@/pages/HowToUse";
 import NotFound from "@/pages/NotFound";
 import ComponentJourney from "@/pages/ComponentJourney";
+import ItemFlowPage from "@/pages/ItemFlowPage";
+import { applyFlagFromUrl } from "@/lib/feature-flags";
 import JigMaster from "@/pages/JigMaster";
 import SubAssemblyWorkOrders from "@/pages/SubAssemblyWorkOrders";
 import FinishedGoodWorkOrders from "@/pages/FinishedGoodWorkOrders";
@@ -109,6 +111,13 @@ function PageGuard({ page, children }: { page: string; children: React.ReactNode
 function DcGrnRedirect() {
   const { id } = useParams<{ id: string }>();
   return <Navigate to={`/grn/${id}`} replace />;
+}
+
+// /component-journey keeps its address. The old view stays the default; a
+// browser with the itemflow switch on (?itemflow=on) gets the new process-flow
+// view instead. Switch off (?itemflow=off) returns the old view at once.
+function ComponentJourneyRoute() {
+  return applyFlagFromUrl("itemflow", window.location.search) ? <ItemFlowPage /> : <ComponentJourney />;
 }
 
 const queryClient = new QueryClient({
@@ -155,7 +164,7 @@ const App = () => (
               <Route path="/how-to-use" element={<HowToUse />} />
               <Route path="/settings/how-to-use" element={<HowToUse />} />
               <Route path="/stage-templates" element={<StageTemplates />} />
-              <Route path="/component-journey" element={<ComponentJourney />} />
+              <Route path="/component-journey" element={<ComponentJourneyRoute />} />
               <Route path="/assembly-work-orders/:id" element={<AssemblyWorkOrderDetail />} />
               <Route path="/grn-queue" element={<GrnQueue />} />
               <Route path="/qc-queue" element={<QcQueue />} />
