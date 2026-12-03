@@ -5,7 +5,8 @@ import type { FlowPosition, ItemFlow } from "@/lib/item-flow";
 // route as recorded and where the material is. The only interactive elements
 // are links to open a DC. Used by the side panel and by the full page.
 
-function PositionLine({ position }: { position: FlowPosition }) {
+/** `newTab` opens the DC link in a new tab — for use on a form with unsaved input. */
+export function PositionLine({ position, newTab = false }: { position: FlowPosition; newTab?: boolean }) {
   const cls =
     position.mark === "waiting"
       ? "border border-blue-600 bg-white text-blue-800"
@@ -18,7 +19,11 @@ function PositionLine({ position }: { position: FlowPosition }) {
       {position.dcId && (
         <>
           {" · "}
-          <Link to={`/delivery-challans/${position.dcId}`} className="underline">
+          <Link
+            to={`/delivery-challans/${position.dcId}`}
+            className="underline"
+            {...(newTab ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+          >
             Open DC
           </Link>
         </>
