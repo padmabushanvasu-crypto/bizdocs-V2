@@ -11,10 +11,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { getCompanyId } from "@/lib/auth-helpers";
 import { fetchItemGrnHeldMap } from "@/lib/stock-free-api";
 import { buildItemFlow, type ItemFlow, type OpenDcLine, type RouteStage } from "@/lib/item-flow";
-
-const PAGE = 1000;
-const MAX_PAGES = 20;
-const ID_CHUNK = 100;
+import { chunk, fetchAllPages, ID_CHUNK } from "@/lib/paged-read";
 
 /** Only DCs that are out and not fully back. Drafts, cancelled, deleted and closed DCs are not "out". */
 export const OPEN_DC_STATUSES = ["issued", "partially_returned"] as const;
@@ -32,12 +29,6 @@ export interface ItemFlowResult {
   asOf: Date;
 }
 
-function chunk<T>(list: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
-  return out;
-}
-
 interface RouteRow { id: string; item_id: string; stage_number: number; process_name: string | null; stage_type: string | null }
 interface UnitRow { id: string; unit: string | null }
 interface DcRow { id: string; dc_number: string | null; party_name: string | null; return_due_date: string | null; status: string }
@@ -51,22 +42,6 @@ interface PositionRow { dc_line_item_id: string; dc_id: string; pending_qty: num
 // untyped (the codebase convention) and each result is given a row type here.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Query = any;
-
-/** Runs a query page by page. Throws on any error, and if the page cap is hit. */
-async function fetchAllPages<T>(label: string, build: () => Query): Promise<T[]> {
-  const rows: T[] = [];
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const from = page * PAGE;
-    const { data, error } = await build().range(from, from + PAGE - 1);
-    if (error) throw new Error(`Item flow: could not read ${label}: ${error.message}`);
-    const batch = (data ?? []) as T[];
-    rows.push(...batch);
-    if (batch.length < PAGE) return rows;
-  }
-  throw new Error(`Item flow: ${label} has more than ${PAGE * MAX_PAGES} rows; refusing to show a partial list.`);
-}
 
 async function fetchRoutes(companyId: string, itemIds: string[]): Promise<Map<string, RouteStage[]>> {
   const map = new Map<string, RouteStage[]>();
@@ -211,4 +186,86 @@ export async function fetchItemFlows(rows: ItemFlowAlertRow[]): Promise<ItemFlow
     );
   }
   return { flows, asOf };
+}
+
+export interface ItemFlowItem {
+  id: string;
+  item_code: string;
+  description: string;
+  item_type: string;
+  unit: string;
+}
+
+export interface SingleItemFlow {
+  item: ItemFlowItem;
+  flow: ItemFlow;
+  asOf: Date;
+}
+
+interface ItemRow {
+  id: string; item_code: string | null; description: string | null;
+  item_type: string | null; unit: string | null; stock_free: number | string | null;
+}
+interface AlertRow { id: string; on_order_qty: number | string | null }
+
+/**
+ * The flow for one item, whether or not it is on the reorder list. Store is
+ * items.stock_free — the same column the stock_alerts view and the Stock
+ * Register read. On-order quantity is shown only when the item is on the
+ * reorder list, because stock_alerts is the one place that figure is computed;
+ * it is never recalculated here.
+ */
+export async function fetchItemFlowForItem(itemId: string): Promise<SingleItemFlow> {
+  const asOf = new Date();
+  if (!itemId) throw new Error("Item flow: no item was given.");
+  const companyId = await getCompanyId();
+  if (!companyId) throw new Error("Item flow: no company for this login.");
+
+  const items = await fetchAllPages<ItemRow>("the item", () =>
+    db
+      .from("items")
+      .select("id, item_code, description, item_type, unit, stock_free")
+      .eq("company_id", companyId)
+      .eq("id", itemId)
+      .order("id", { ascending: true })
+  );
+  if (items.length !== 1) throw new Error("Item flow: this item was not found for your company.");
+  const row = items[0];
+
+  const [alerts, routes, dcLines, grnHeld] = await Promise.all([
+    fetchAllPages<AlertRow>("reorder alert", () =>
+      db
+        .from("stock_alerts")
+        .select("id, on_order_qty")
+        .eq("company_id", companyId)
+        .eq("id", itemId)
+        .order("id", { ascending: true })
+    ),
+    fetchRoutes(companyId, [itemId]),
+    fetchOpenDcLines(companyId, new Set([itemId])),
+    fetchItemGrnHeldMap([itemId]),
+  ]);
+
+  const flow = buildItemFlow({
+    itemType: row.item_type ?? "",
+    unit: row.unit ?? null,
+    stockFree: Number(row.stock_free ?? 0),
+    onOrderQty: Number(alerts[0]?.on_order_qty ?? 0),
+    poNumbers: "",
+    route: routes.get(itemId) ?? [],
+    dcLines: dcLines.get(itemId) ?? [],
+    grnHeld: grnHeld.get(itemId) ?? null,
+  });
+
+  return {
+    item: {
+      id: row.id,
+      item_code: row.item_code ?? "",
+      description: row.description ?? "",
+      item_type: row.item_type ?? "",
+      unit: row.unit ?? "",
+    },
+    flow,
+    asOf,
+  };
 }

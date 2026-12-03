@@ -127,7 +127,7 @@ describe("fetchItemFlows", () => {
     use((q) =>
       q.table === "dc_line_items" ? { data: null, error: { message: "column dc_line_items.nope does not exist" } } : { data: DATA[q.table] ?? [] }
     );
-    await expect(fetchItemFlows([ROW])).rejects.toThrow(/could not read delivery challan lines.*does not exist/);
+    await expect(fetchItemFlows([ROW])).rejects.toThrow(/Could not read delivery challan lines.*does not exist/);
   });
 
   it("refuses to guess a pending quantity when a DC line has no return position", async () => {

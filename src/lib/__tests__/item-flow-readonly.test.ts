@@ -7,10 +7,13 @@ import { resolve } from "node:path";
 
 const FILES = [
   "src/lib/feature-flags.ts",
+  "src/lib/paged-read.ts",
   "src/lib/item-flow.ts",
   "src/lib/item-flow-api.ts",
   "src/components/ItemFlowTrack.tsx",
   "src/components/ItemFlowPanel.tsx",
+  "src/components/ItemFlowBody.tsx",
+  "src/pages/ItemFlowPage.tsx",
 ];
 
 const FORBIDDEN = [/\.insert\s*\(/, /\.update\s*\(/, /\.delete\s*\(/, /\.upsert\s*\(/, /\.rpc\s*\(/];
@@ -21,6 +24,7 @@ const ALLOWED_READS = [
   "delivery_challans",
   "dc_line_items",
   "v_dc_line_return_position",
+  "stock_alerts",
 ];
 
 const read = (file: string) => readFileSync(resolve(process.cwd(), file), "utf-8");
@@ -41,7 +45,7 @@ describe("Item flow is read-only", () => {
   });
 
   it("the pure model and the display components never touch the database client", () => {
-    for (const file of ["src/lib/item-flow.ts", "src/components/ItemFlowTrack.tsx", "src/components/ItemFlowPanel.tsx", "src/lib/feature-flags.ts"]) {
+    for (const file of ["src/lib/item-flow.ts", "src/lib/paged-read.ts", "src/components/ItemFlowTrack.tsx", "src/components/ItemFlowPanel.tsx", "src/components/ItemFlowBody.tsx", "src/lib/feature-flags.ts"]) {
       const source = read(file);
       expect(/integrations\/supabase|supabase-js|from\s+["']@\/lib\/item-flow-api["']/.test(source), file).toBe(false);
     }
