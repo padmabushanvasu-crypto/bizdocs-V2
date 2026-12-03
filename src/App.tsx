@@ -103,6 +103,7 @@ import FollowUpTracker from "@/pages/FollowUpTracker";
 import Consumables from "@/pages/Consumables";
 import ConsumableIssueDetail from "@/pages/ConsumableIssueDetail";
 import { ImportQueueProvider } from "@/lib/import-queue";
+import HomeRoute from "@/pages/HomeRoute";
 
 function PageGuard({ page, children }: { page: string; children: React.ReactNode; }) {
   const { canView } = useRoleAccess(page);
@@ -147,7 +148,8 @@ const App = () => (
             <Route path="/setup" element={<ProtectedRoute requireCompany={false}><CompanySetup /></ProtectedRoute>} />
             <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
               {/* ── Unguarded: accessible to all authenticated roles ── */}
-              <Route path="/" element={<Dashboard />} />
+              <Route path="/" element={<HomeRoute />} />
+              <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/open-items" element={<PageGuard page="open-items"><OpenItems /></PageGuard>} />
               <Route path="/items" element={<Items />} />
               <Route path="/stock-register" element={<PageGuard page="stock-register"><StockRegister /></PageGuard>} />
