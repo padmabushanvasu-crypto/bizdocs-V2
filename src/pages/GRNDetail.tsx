@@ -61,6 +61,9 @@ import { createNotification } from "@/lib/notifications-api";
 import { UNITS } from "@/lib/constants";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { SafePanel } from "@/components/SafePanel";
+import { DocumentFlowPanel } from "@/components/DocumentFlowPanel";
 import { isEditApprover, friendlyEditRequestError } from "@/lib/permissions";
 import { fetchGrnConversionOptions, isTransformSelection, type GrnConversionOption } from "@/lib/item-conversions-api";
 import { fetchCompanySettings } from "@/lib/settings-api";
@@ -2239,7 +2242,8 @@ export default function GRNDetail() {
 
   // ── Data fetch ────────────────────────────────────────────────────────────
 
-  const { data: grn, isLoading } = useQuery({
+  const newUx = useFeatureFlag("newux");
+  const { data: grn, isLoading, dataUpdatedAt: grnLoadedAt } = useQuery({
     queryKey: ["grn-stages", id],
     queryFn: () => fetchGRNWithStages(id!),
     enabled: !!id,
@@ -3478,6 +3482,15 @@ export default function GRNDetail() {
           <StageProgress stage={stage} />
         </div>
       </div>
+
+      {/* New layout only (?newux=on): read-only document flow. Off by default. */}
+      {newUx && id && (
+        <div className="no-print print:hidden">
+          <SafePanel name="document flow">
+            <DocumentFlowPanel type="grn" id={id} status={stage} refreshKey={grnLoadedAt} />
+          </SafePanel>
+        </div>
+      )}
 
       {/* ── Deleted / Cancelled banner ── */}
       {isDeletedOrCancelled && (
