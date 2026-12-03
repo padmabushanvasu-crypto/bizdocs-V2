@@ -187,3 +187,85 @@ export async function fetchItemFlows(rows: ItemFlowAlertRow[]): Promise<ItemFlow
   }
   return { flows, asOf };
 }
+
+export interface ItemFlowItem {
+  id: string;
+  item_code: string;
+  description: string;
+  item_type: string;
+  unit: string;
+}
+
+export interface SingleItemFlow {
+  item: ItemFlowItem;
+  flow: ItemFlow;
+  asOf: Date;
+}
+
+interface ItemRow {
+  id: string; item_code: string | null; description: string | null;
+  item_type: string | null; unit: string | null; stock_free: number | string | null;
+}
+interface AlertRow { id: string; on_order_qty: number | string | null }
+
+/**
+ * The flow for one item, whether or not it is on the reorder list. Store is
+ * items.stock_free — the same column the stock_alerts view and the Stock
+ * Register read. On-order quantity is shown only when the item is on the
+ * reorder list, because stock_alerts is the one place that figure is computed;
+ * it is never recalculated here.
+ */
+export async function fetchItemFlowForItem(itemId: string): Promise<SingleItemFlow> {
+  const asOf = new Date();
+  if (!itemId) throw new Error("Item flow: no item was given.");
+  const companyId = await getCompanyId();
+  if (!companyId) throw new Error("Item flow: no company for this login.");
+
+  const items = await fetchAllPages<ItemRow>("the item", () =>
+    db
+      .from("items")
+      .select("id, item_code, description, item_type, unit, stock_free")
+      .eq("company_id", companyId)
+      .eq("id", itemId)
+      .order("id", { ascending: true })
+  );
+  if (items.length !== 1) throw new Error("Item flow: this item was not found for your company.");
+  const row = items[0];
+
+  const [alerts, routes, dcLines, grnHeld] = await Promise.all([
+    fetchAllPages<AlertRow>("reorder alert", () =>
+      db
+        .from("stock_alerts")
+        .select("id, on_order_qty")
+        .eq("company_id", companyId)
+        .eq("id", itemId)
+        .order("id", { ascending: true })
+    ),
+    fetchRoutes(companyId, [itemId]),
+    fetchOpenDcLines(companyId, new Set([itemId])),
+    fetchItemGrnHeldMap([itemId]),
+  ]);
+
+  const flow = buildItemFlow({
+    itemType: row.item_type ?? "",
+    unit: row.unit ?? null,
+    stockFree: Number(row.stock_free ?? 0),
+    onOrderQty: Number(alerts[0]?.on_order_qty ?? 0),
+    poNumbers: "",
+    route: routes.get(itemId) ?? [],
+    dcLines: dcLines.get(itemId) ?? [],
+    grnHeld: grnHeld.get(itemId) ?? null,
+  });
+
+  return {
+    item: {
+      id: row.id,
+      item_code: row.item_code ?? "",
+      description: row.description ?? "",
+      item_type: row.item_type ?? "",
+      unit: row.unit ?? "",
+    },
+    flow,
+    asOf,
+  };
+}
