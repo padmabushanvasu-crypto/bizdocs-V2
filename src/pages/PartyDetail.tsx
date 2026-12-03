@@ -33,8 +33,8 @@ export default function PartyDetail() {
       const { data, error } = await (supabase as any)
         .from('delivery_challans')
         .select(`
-          id, dc_number, dc_date, dc_type, status, return_before_date,
-          dc_line_items ( drawing_number, description, quantity, qty_accepted, qty_rejected, nature_of_job_work )
+          id, dc_number, dc_date, dc_type, status, return_before_date:return_due_date,
+          dc_line_items ( drawing_number, description, quantity, qty_accepted, qty_rejected, nature_of_job_work:nature_of_process )
         `)
         .eq('party_id', id)
         .order('dc_date', { ascending: false })

@@ -111,9 +111,10 @@ export default function WipRegister() {
           dc_type,
           status,
           party_name,
-          return_before_date,
+          return_before_date:return_due_date,
           dc_line_items (
             id,
+            item_id,
             drawing_number,
             description,
             quantity,
