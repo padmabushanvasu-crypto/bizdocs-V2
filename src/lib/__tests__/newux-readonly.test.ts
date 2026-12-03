@@ -17,6 +17,10 @@ const FILES: { file: string; display: boolean }[] = [
   { file: "src/components/DocumentFlowPanel.tsx", display: true },
   { file: "src/components/DocumentFlowView.tsx", display: true },
   { file: "src/components/DcItemsWherePanel.tsx", display: true },
+  { file: "src/lib/work-queue-api.ts", display: false },
+  { file: "src/components/WorkQueueSection.tsx", display: true },
+  { file: "src/pages/WorkQueue.tsx", display: true },
+  { file: "src/pages/HomeRoute.tsx", display: true },
 ];
 
 const FORBIDDEN = [/\.insert\s*\(/, /\.update\s*\(/, /\.delete\s*\(/, /\.upsert\s*\(/, /\.rpc\s*\(/];
@@ -37,6 +41,12 @@ describe("The new layout is read-only", () => {
       });
     }
   }
+
+  it("work-queue-api.ts reads only the listed tables", () => {
+    const source = read("src/lib/work-queue-api.ts");
+    const tables = [...source.matchAll(/\.from\(\s*["'`]([a-z_]+)["'`]/g)].map((m) => m[1]);
+    expect([...new Set(tables)].sort()).toEqual(["delivery_challans", "purchase_orders", "stock_alerts"]);
+  });
 
   it("document-flow-api.ts reads only the listed tables", () => {
     const source = read("src/lib/document-flow-api.ts");
