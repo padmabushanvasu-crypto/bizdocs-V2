@@ -11,10 +11,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { getCompanyId } from "@/lib/auth-helpers";
 import { fetchItemGrnHeldMap } from "@/lib/stock-free-api";
 import { buildItemFlow, type ItemFlow, type OpenDcLine, type RouteStage } from "@/lib/item-flow";
-
-const PAGE = 1000;
-const MAX_PAGES = 20;
-const ID_CHUNK = 100;
+import { chunk, fetchAllPages, ID_CHUNK } from "@/lib/paged-read";
 
 /** Only DCs that are out and not fully back. Drafts, cancelled, deleted and closed DCs are not "out". */
 export const OPEN_DC_STATUSES = ["issued", "partially_returned"] as const;
@@ -32,12 +29,6 @@ export interface ItemFlowResult {
   asOf: Date;
 }
 
-function chunk<T>(list: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
-  return out;
-}
-
 interface RouteRow { id: string; item_id: string; stage_number: number; process_name: string | null; stage_type: string | null }
 interface UnitRow { id: string; unit: string | null }
 interface DcRow { id: string; dc_number: string | null; party_name: string | null; return_due_date: string | null; status: string }
@@ -51,22 +42,6 @@ interface PositionRow { dc_line_item_id: string; dc_id: string; pending_qty: num
 // untyped (the codebase convention) and each result is given a row type here.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Query = any;
-
-/** Runs a query page by page. Throws on any error, and if the page cap is hit. */
-async function fetchAllPages<T>(label: string, build: () => Query): Promise<T[]> {
-  const rows: T[] = [];
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const from = page * PAGE;
-    const { data, error } = await build().range(from, from + PAGE - 1);
-    if (error) throw new Error(`Item flow: could not read ${label}: ${error.message}`);
-    const batch = (data ?? []) as T[];
-    rows.push(...batch);
-    if (batch.length < PAGE) return rows;
-  }
-  throw new Error(`Item flow: ${label} has more than ${PAGE * MAX_PAGES} rows; refusing to show a partial list.`);
-}
 
 async function fetchRoutes(companyId: string, itemIds: string[]): Promise<Map<string, RouteStage[]>> {
   const map = new Map<string, RouteStage[]>();
