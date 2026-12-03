@@ -1,3 +1,4 @@
+import type React from "react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { ItemFlow } from "@/lib/item-flow";
 import { ItemFlowBody } from "@/components/ItemFlowBody";
@@ -13,9 +14,11 @@ interface Props {
   itemName: string;
   flow: ItemFlow | undefined;
   asOf: Date | null;
+  /** Optional extra display content shown under the flow. */
+  children?: React.ReactNode;
 }
 
-export function ItemFlowPanel({ open, onOpenChange, itemCode, itemName, flow, asOf }: Props) {
+export function ItemFlowPanel({ open, onOpenChange, itemCode, itemName, flow, asOf, children }: Props) {
   const asOfText = asOf
     ? asOf.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })
     : null;
@@ -39,6 +42,7 @@ export function ItemFlowPanel({ open, onOpenChange, itemCode, itemName, flow, as
             <ItemFlowBody flow={flow} />
           </div>
         )}
+        {children}
       </SheetContent>
     </Sheet>
   );
