@@ -815,19 +815,28 @@ export async function softDeleteGRN(
     // row, reversal silently skipped). Reading the ledger sidesteps this whole
     // class of dual-schema mismatch and also covers DC-return GRNs, whose
     // credit posts under 'dc_return' rather than 'grn_receipt'.
+    // Since 7 Dec 2026 a store confirm credits either Store (to_bucket 'free') or
+    // Awaiting next process (to_bucket 'awaiting_process', for a line on a GRN not
+    // marked Final whose route still has an outside process). The reversal takes
+    // each quantity back out of the bucket it went into. Legacy rows with no
+    // to_bucket were Store credits.
     const { data: creditRows, error: creditErr } = await (supabase as any)
       .from('stock_ledger')
-      .select('item_id, qty_in, qty_out')
+      .select('item_id, qty_in, qty_out, to_bucket')
       .eq('company_id', companyId)
       .eq('reference_type', 'grn')
       .eq('reference_id', id)
       .in('transaction_type', ['grn_receipt', 'dc_return']);
     if (creditErr) throw creditErr;
-    const creditedByItem = new Map<string, number>();
+    type CreditBucket = 'free' | 'awaiting_process';
+    const creditKey = (itemId: string, bucket: CreditBucket) => `${itemId}|${bucket}`;
+    const creditedByItemBucket = new Map<string, number>();
     for (const row of (creditRows ?? []) as any[]) {
       if (!row.item_id) continue;
+      const bucket: CreditBucket = row.to_bucket === 'awaiting_process' ? 'awaiting_process' : 'free';
       const net = Number(row.qty_in ?? 0) - Number(row.qty_out ?? 0);
-      creditedByItem.set(row.item_id, (creditedByItem.get(row.item_id) ?? 0) + net);
+      const k = creditKey(row.item_id, bucket);
+      creditedByItemBucket.set(k, (creditedByItemBucket.get(k) ?? 0) + net);
     }
 
     // Resolve every line to an item_id, collecting one entry per DISTINCT
@@ -857,29 +866,36 @@ export async function softDeleteGRN(
       if (!descByItem.has(itemId)) descByItem.set(itemId, line.description ?? null);
     }
 
-    const reversals: { itemId: string; qty: number; description: string | null }[] = [];
+    const reversals: { itemId: string; bucket: CreditBucket; qty: number; description: string | null }[] = [];
     for (const [itemId, description] of descByItem) {
-      const qty = creditedByItem.get(itemId) ?? 0;
-      if (qty <= 0) continue;
-      reversals.push({ itemId, qty, description });
+      for (const bucket of ['free', 'awaiting_process'] as const) {
+        const qty = creditedByItemBucket.get(creditKey(itemId, bucket)) ?? 0;
+        if (qty <= 0) continue;
+        reversals.push({ itemId, bucket, qty, description });
+      }
     }
 
     if (reversals.length > 0) {
-      // Cumulative demand per item — two lines can reverse the same item, and
-      // each individually passing does not mean their sum fits in free stock.
-      const neededByItem = new Map<string, number>();
-      for (const r of reversals) neededByItem.set(r.itemId, (neededByItem.get(r.itemId) ?? 0) + r.qty);
+      // Cumulative demand per item and bucket — two lines can reverse the same
+      // item, and each individually passing does not mean their sum fits.
+      const neededByItemBucket = new Map<string, number>();
+      for (const r of reversals) {
+        const k = creditKey(r.itemId, r.bucket);
+        neededByItemBucket.set(k, (neededByItemBucket.get(k) ?? 0) + r.qty);
+      }
 
-      // One read for the current free stock of every affected item.
+      // One read for the current Store and Awaiting stock of every affected item.
+      const itemIds = [...new Set(reversals.map((r) => r.itemId))];
       const { data: itemRows, error: itemErr } = await (supabase as any)
         .from('items')
-        .select('id, item_code, description, stock_free')
-        .in('id', [...neededByItem.keys()]);
+        .select('id, item_code, description, stock_free, stock_awaiting_process')
+        .in('id', itemIds);
       if (itemErr) throw itemErr;
-      const stockById = new Map<string, { free: number; label: string }>();
+      const stockById = new Map<string, { free: number; awaiting: number; label: string }>();
       for (const it of (itemRows ?? []) as any[]) {
         stockById.set(it.id, {
           free: Number(it.stock_free ?? 0),
+          awaiting: Number(it.stock_awaiting_process ?? 0),
           label: it.item_code ?? it.description ?? it.id,
         });
       }
@@ -888,11 +904,13 @@ export async function softDeleteGRN(
       // genuine data error, not an edge case to silently allow. Collect every
       // offending item, then throw before any write (no partial reversal).
       const violations: string[] = [];
-      for (const [itemId, needed] of neededByItem) {
+      for (const [k, needed] of neededByItemBucket) {
+        const [itemId, bucket] = k.split('|') as [string, CreditBucket];
         const info = stockById.get(itemId);
-        const free = info?.free ?? 0;
-        if (free < needed) {
-          violations.push(`Cannot return ${needed} units of ${info?.label ?? itemId}: only ${free} available in free stock`);
+        const have = bucket === 'awaiting_process' ? (info?.awaiting ?? 0) : (info?.free ?? 0);
+        if (have < needed) {
+          const where = bucket === 'awaiting_process' ? 'awaiting next process' : 'available in free stock';
+          violations.push(`Cannot return ${needed} units of ${info?.label ?? itemId}: only ${have} ${where}`);
         }
       }
       if (violations.length > 0) throw new Error(violations.join('; '));
@@ -916,10 +934,12 @@ export async function softDeleteGRN(
           reference_number: null,
           notes,
           created_by: null,
-          from_state: STOCK_STATE.FREE,
+          from_state: r.bucket === 'awaiting_process' ? STOCK_STATE.AWAITING_PROCESS : STOCK_STATE.FREE,
           to_state: null,
         });
-        await updateStockBucket(r.itemId, 'free', -r.qty);
+        // stock_awaiting_process is ledger-owned (trigger); only the Store leg
+        // keeps the legacy bucket call (a zero-effect snap to the ledger).
+        if (r.bucket === 'free') await updateStockBucket(r.itemId, 'free', -r.qty);
       }
     }
   }
