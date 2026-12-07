@@ -430,7 +430,7 @@ function StockRegisterInner() {
     if (zeroStock) {
       result = result.filter(
         (r) =>
-          (r.stock_free + r.stock_in_process + r.stock_on_grn + r.stock_in_subassembly_wip +
+          (r.stock_free + r.stock_awaiting_process + r.stock_in_process + r.stock_on_grn + r.stock_in_subassembly_wip +
             r.stock_in_fg_wip + r.wip_qty + r.queued_qty +
             r.queued_for_other_builds_qty + r.stock_in_fg_ready) === 0
       );
@@ -729,6 +729,10 @@ function StockRegisterInner() {
                   tip="Physically available in store, ready to use — the only bucket counted as closing stock. Deliberately excludes At Vendor, WIP, and other in-progress buckets, which stay visible in their own columns."
                 />
                 <ColHeader
+                  label="Awaiting Process"
+                  tip="Made but not finished — back in the factory and waiting for its next outside process (RM Conversion output, or a GRN not marked Final whose route still has an outside step). Not closing stock and never used in assembly; the next DC sends it out first."
+                />
+                <ColHeader
                   label="At Vendor"
                   tip="Sent for processing via Delivery Challan and not yet back. Lots already back in the factory on a GRN are shown under On GRN instead."
                 />
@@ -785,13 +789,13 @@ function StockRegisterInner() {
             <tbody className="divide-y divide-slate-100">
               {isLoading ? (
                 <tr>
-                  <td colSpan={11 + (showReorder ? 1 : 0) + (showAimed ? 1 : 0) - (hideCosts ? 1 : 0)} className="text-center py-12 text-slate-400 text-sm">
+                  <td colSpan={12 + (showReorder ? 1 : 0) + (showAimed ? 1 : 0) - (hideCosts ? 1 : 0)} className="text-center py-12 text-slate-400 text-sm">
                     Loading…
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={11 + (showReorder ? 1 : 0) + (showAimed ? 1 : 0) - (hideCosts ? 1 : 0)} className="py-16">
+                  <td colSpan={12 + (showReorder ? 1 : 0) + (showAimed ? 1 : 0) - (hideCosts ? 1 : 0)} className="py-16">
                     <div className="flex flex-col items-center gap-3">
                       <Package className="h-10 w-10 text-slate-300" />
                       <div className="text-center">
@@ -842,6 +846,11 @@ function StockRegisterInner() {
                       {/* In Store */}
                       <td className="px-3 py-3 text-right">
                         <Num value={row.stock_free} bold={row.stock_free > 0} />
+                      </td>
+
+                      {/* Awaiting Process */}
+                      <td className="px-3 py-3 text-right">
+                        <Num value={row.stock_awaiting_process} />
                       </td>
 
                       {/* At Vendor */}
@@ -932,6 +941,7 @@ function StockRegisterInner() {
                               alertLevel={row.stock_alert_level ?? "healthy"}
                               totalStock={
                                 row.stock_free +
+                                row.stock_awaiting_process +
                                 row.stock_in_process +
                                 row.stock_on_grn +
                                 row.stock_in_subassembly_wip +
@@ -1047,6 +1057,8 @@ function StockRegisterInner() {
                 <td className="px-3 py-3" />
                 {/* In Store qty */}
                 <td className="px-3 py-3" />
+                {/* Awaiting Process qty */}
+                <td className="px-3 py-3" />
                 {/* At Vendor qty */}
                 <td className="px-3 py-3" />
                 {/* On GRN qty */}
@@ -1140,6 +1152,11 @@ function StockRegisterInner() {
                 </span>
                 <span className="text-sm text-slate-500">{selectedItem.unit} in store</span>
               </div>
+              {selectedItem.stock_awaiting_process !== 0 && (
+                <p className="text-xs mt-0.5 text-amber-700">
+                  {formatNumber(selectedItem.stock_awaiting_process)} {selectedItem.unit} awaiting next process — not in Store, not for assembly
+                </p>
+              )}
               {selectedItem.stock_on_grn > 0 && (
                 <p className="text-xs mt-0.5">
                   <span className="text-slate-500">{formatNumber(selectedItem.stock_on_grn)} on GRN, not in Store</span>
@@ -1171,6 +1188,8 @@ function StockRegisterInner() {
                   <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs">
                     <span className="text-slate-500">In Store</span>
                     <span className="text-right font-mono tabular-nums text-slate-600">{formatCurrency(selectedItem.cost_free)}</span>
+                    <span className="text-slate-500">Awaiting Process</span>
+                    <span className="text-right font-mono tabular-nums text-slate-600">{formatCurrency(selectedItem.cost_awaiting_process)}</span>
                     <span className="text-slate-500">At Vendor</span>
                     <span className="text-right font-mono tabular-nums text-slate-600">{formatCurrency(selectedItem.cost_in_process)}</span>
                     <span className="text-slate-500">On GRN</span>

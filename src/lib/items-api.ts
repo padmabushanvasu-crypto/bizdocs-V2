@@ -68,6 +68,9 @@ export interface Item {
   // Phase 13: Stock Buckets
   stock_free: number;
   stock_in_process: number;
+  // Made but not finished: waiting for its next outside process (ledger-owned,
+  // bucket awaiting_process). Not Store stock; sub-assembly never draws it.
+  stock_awaiting_process?: number;
   stock_in_subassembly_wip: number;
   stock_in_fg_wip: number;
   stock_in_fg_ready: number;
@@ -110,6 +113,9 @@ export interface StockStatusRow {
   // in the factory on a GRN line (those are shown under stock_on_grn instead).
   stock_in_process: number;
   stock_in_process_ledger: number;
+  // Made but not finished — waiting for the next outside process (Dec 2026).
+  // Not closing stock; never used by a work order; the next DC sends it out.
+  stock_awaiting_process: number;
   stock_in_subassembly_wip: number;
   stock_in_fg_wip: number;
   stock_in_fg_ready: number;
@@ -126,6 +132,7 @@ export interface StockStatusRow {
   // reflect the 5 physical buckets.
   cost_free: number;
   cost_in_process: number;
+  cost_awaiting_process: number;
   cost_in_subassembly_wip: number;
   cost_in_fg_wip: number;
   cost_in_fg_ready: number;
@@ -390,7 +397,7 @@ export async function fetchStockStatus() {
   // active items are included. Hard ceiling of 20 pages (20k rows). Column
   // subset unchanged.
   const ITEM_COLS =
-    "id, item_code, description, drawing_number, unit, item_type, hsn_sac_code, current_stock, min_stock, min_stock_override, aimed_stock, standard_cost, parent_item_id, company_id, stock_free, stock_in_process, stock_in_subassembly_wip, stock_in_fg_wip, stock_in_fg_ready, stock_alert_level";
+    "id, item_code, description, drawing_number, unit, item_type, hsn_sac_code, current_stock, min_stock, min_stock_override, aimed_stock, standard_cost, parent_item_id, company_id, stock_free, stock_in_process, stock_awaiting_process, stock_in_subassembly_wip, stock_in_fg_wip, stock_in_fg_ready, stock_alert_level";
   const PAGE = 1000;
   const MAX_PAGES = 20;
   const itemRows: any[] = [];
@@ -512,16 +519,20 @@ export async function fetchStockStatus() {
     const stock_in_process = stock_in_process_ledger - (held?.held_from_vendor_qty ?? 0);
     const cost_free                = Number(item.stock_free ?? 0)                * cost;
     const cost_in_process          = stock_in_process                            * cost;
+    const stock_awaiting_process   = Number(item.stock_awaiting_process ?? 0);
+    const cost_awaiting_process    = stock_awaiting_process                      * cost;
     const cost_on_grn              = stock_on_grn                                * cost;
     const cost_in_subassembly_wip  = Number(item.stock_in_subassembly_wip ?? 0)  * cost;
     const cost_in_fg_wip           = Number(item.stock_in_fg_wip ?? 0)           * cost;
     const cost_in_fg_ready         = Number(item.stock_in_fg_ready ?? 0)         * cost;
     const cost_total =
-      cost_free + cost_in_process + cost_on_grn + cost_in_subassembly_wip + cost_in_fg_wip + cost_in_fg_ready;
+      cost_free + cost_in_process + cost_awaiting_process + cost_on_grn + cost_in_subassembly_wip + cost_in_fg_wip + cost_in_fg_ready;
     return {
       ...item,
       stock_in_process,
       stock_in_process_ledger,
+      stock_awaiting_process,
+      cost_awaiting_process,
       stock_on_grn,
       stock_on_grn_unfinished: held?.held_unfinished_qty ?? 0,
       on_grn_next_processes: held?.unfinished_next_processes ?? null,
