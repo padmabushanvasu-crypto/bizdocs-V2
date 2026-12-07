@@ -31,10 +31,10 @@ describe("buildStockRegisterWorkbook — Awaiting Next Process", () => {
   it("puts awaiting qty and cost in their own columns and keeps closing stock = In Store", () => {
     const { workbook } = buildStockRegisterWorkbook([row], { companyName: "Test", mode: "all" });
     const ws = workbook.Sheets[workbook.SheetNames[0]];
-    const aoa = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1 });
+    const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1 });
     const header = aoa[0] as string[];
-    const data = aoa[1] as any[];
-    const total = aoa[2] as any[];
+    const data = aoa[1] as unknown[];
+    const total = aoa[2] as unknown[];
 
     expect(data.length).toBe(header.length);
     expect(total.length).toBe(header.length);
