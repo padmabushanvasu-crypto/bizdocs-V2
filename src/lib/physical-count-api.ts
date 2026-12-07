@@ -15,6 +15,9 @@ export interface CountWorklistRow {
   description: string;
   unit: string;
   system_free: number;          // current items.stock_free
+  // Made but not finished (items.stock_awaiting_process). Not Store — a Store
+  // count must leave these parts out; shown so the counter knows (Dec 2026).
+  system_awaiting?: number;
   counted: boolean;             // an approved physical_count ledger event exists
   last_counted_at: string | null;
   pending_count_id: string | null; // a physical_counts row is currently pending for this item
@@ -111,7 +114,7 @@ export async function fetchCountWorklist(
 
   const { data: items, error } = await (supabase as any)
     .from("items")
-    .select("id, item_code, description, unit, stock_free")
+    .select("id, item_code, description, unit, stock_free, stock_awaiting_process")
     .eq("company_id", companyId)
     .eq("status", "active")
     .order("item_code", { ascending: true });
@@ -170,6 +173,7 @@ export async function fetchCountWorklist(
       description: it.description ?? "",
       unit: it.unit ?? "NOS",
       system_free: Number(it.stock_free ?? 0),
+      system_awaiting: Number(it.stock_awaiting_process ?? 0),
       counted: lastCountAt.has(it.id),
       last_counted_at: lastCountAt.get(it.id) ?? null,
       pending_count_id: pending?.id ?? null,

@@ -24,7 +24,7 @@ async function fetchItemForQuickCount(itemId: string): Promise<CountWorklistRow 
   if (!companyId) return null;
   const { data, error } = await (supabase as any)
     .from("items")
-    .select("id, item_code, description, unit, stock_free")
+    .select("id, item_code, description, unit, stock_free, stock_awaiting_process")
     .eq("id", itemId)
     .eq("company_id", companyId)
     .maybeSingle();
@@ -36,6 +36,7 @@ async function fetchItemForQuickCount(itemId: string): Promise<CountWorklistRow 
     description: data.description ?? "",
     unit: data.unit ?? "NOS",
     system_free: Number(data.stock_free ?? 0),
+    system_awaiting: Number(data.stock_awaiting_process ?? 0),
     counted: false,
     last_counted_at: null,
     pending_count_id: null,
@@ -229,6 +230,11 @@ export default function PhysicalCount() {
                       <td className="px-3 py-2 border-b border-slate-100 text-slate-800 max-w-[280px] truncate">{r.description}</td>
                       <td className="px-3 py-2 border-b border-slate-100 text-right font-mono tabular-nums text-slate-600">
                         {formatNumber(r.system_free)} <span className="text-xs text-slate-400">{r.unit}</span>
+                        {(r.system_awaiting ?? 0) > 0 && (
+                          <p className="text-[10px] leading-tight text-amber-700 whitespace-nowrap" title="Made but not finished — waiting for the next outside process. Not Store stock: leave these out of the count.">
+                            + {formatNumber(r.system_awaiting ?? 0)} awaiting process — don't count
+                          </p>
+                        )}
                       </td>
                       <td className="px-3 py-2 border-b border-slate-100 text-right">
                         {showInput ? (
