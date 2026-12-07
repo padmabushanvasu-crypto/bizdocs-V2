@@ -25,6 +25,9 @@ import { buildStockRegisterWorkbook, buildStockPeriodWorkbook, downloadWorkbook 
 import { nowStampIST } from "@/lib/date-ist";
 import { StockPeriodExportModal, type StockPeriodExportOptions } from "@/components/StockPeriodExportModal";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
+import { MoveAwaitingProcessDialog } from "@/components/MoveAwaitingProcessDialog";
+import type { AwaitingMoveDirection } from "@/lib/stock-free-api";
 
 // ── Error boundary ─────────────────────────────────────────────────────────────
 
@@ -265,6 +268,12 @@ function StockRegisterInner() {
 
   const [selectedItem, setSelectedItem] = useState<StockStatusRow | null>(null);
   const [ledgerOpen, setLedgerOpen] = useState(false);
+  // Awaiting next process ↔ Store exception move. Shown to the same roles the
+  // database allows (is_stock_count_approver); the RPC re-checks server-side.
+  const { role } = useAuth();
+  const canMoveAwaiting = role === "qc_team" || role === "admin"
+    || role === "purchase_team" || role === "inward_team" || role === "finance";
+  const [moveDirection, setMoveDirection] = useState<AwaitingMoveDirection | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [periodModalOpen, setPeriodModalOpen] = useState(false);
   const { toast } = useToast();
@@ -1102,6 +1111,14 @@ function StockRegisterInner() {
         </p>
       )}
 
+      <MoveAwaitingProcessDialog
+        open={moveDirection !== null}
+        onOpenChange={(v) => { if (!v) setMoveDirection(null); }}
+        direction={moveDirection ?? "to_store"}
+        item={selectedItem}
+        onMoved={(r) => setSelectedItem((cur) => cur ? { ...cur, stock_free: r.stock_free, stock_awaiting_process: r.stock_awaiting_process } : cur)}
+      />
+
       <StockPeriodExportModal
         open={periodModalOpen}
         onClose={() => setPeriodModalOpen(false)}
@@ -1223,6 +1240,26 @@ function StockRegisterInner() {
               >
                 View full ledger →
               </button>
+              {canMoveAwaiting && (selectedItem.stock_awaiting_process > 0 || selectedItem.stock_free > 0) && (
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {selectedItem.stock_awaiting_process > 0 && (
+                    <button
+                      className="text-xs font-medium text-slate-700 border border-slate-200 rounded px-2 py-1 hover:bg-white transition-colors"
+                      onClick={() => setMoveDirection("to_store")}
+                    >
+                      Move to Store…
+                    </button>
+                  )}
+                  {selectedItem.stock_free > 0 && (
+                    <button
+                      className="text-xs font-medium text-slate-700 border border-slate-200 rounded px-2 py-1 hover:bg-white transition-colors"
+                      onClick={() => setMoveDirection("to_awaiting")}
+                    >
+                      Move to Awaiting…
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Movements table */}
