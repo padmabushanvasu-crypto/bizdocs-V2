@@ -123,3 +123,23 @@ export async function moveAwaitingProcess(
     stock_awaiting_process: Number(row.out_stock_awaiting_process ?? 0),
   };
 }
+
+/**
+ * What a DC can send for an item from the factory: Store (v_stock_free) plus
+ * Awaiting next process (items.stock_awaiting_process, never negative here).
+ * Display-only — rpc_issue_dc_plain_lines decides; it draws Awaiting first,
+ * then GRN-held lots, then Store.
+ */
+export async function fetchDcSendableStock(itemId: string): Promise<{ free: number; awaiting: number }> {
+  const companyId = await getCompanyId();
+  const free = await fetchFreeStock(itemId);
+  if (!companyId) return { free, awaiting: 0 };
+  const { data, error } = await (supabase as any)
+    .from("items")
+    .select("stock_awaiting_process")
+    .eq("company_id", companyId)
+    .eq("id", itemId)
+    .maybeSingle();
+  if (error) throw error;
+  return { free, awaiting: Math.max(0, Number(data?.stock_awaiting_process ?? 0)) };
+}
