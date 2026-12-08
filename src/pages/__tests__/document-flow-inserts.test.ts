@@ -23,7 +23,7 @@ describe("Document flow panel on the PO, GRN and DC pages", () => {
       // newUx is used once: to guard the panel. Nothing else on the page depends on it.
       expect(src.match(/\bnewUx\b/g) ?? []).toHaveLength(2);
       const block = new RegExp(
-        String.raw`\{newUx && id && \(\s*<div className="no-print print:hidden">\s*<SafePanel name="document flow">\s*<DocumentFlowPanel type="${type}" id=\{id\} status=\{[^}]+\} refreshKey=\{\w+LoadedAt\} />\s*</SafePanel>\s*</div>\s*\)\}`
+        String.raw`\{newUx && id && \(\s*<div className="no-print print:hidden">\s*<SafePanel name="document flow">\s*<DocumentFlowPanel type="${type}" id=\{id\} status=\{[^}]+\} docNumber=\{[\w.]+\} nextStep=\{\w+NextStep\} refreshKey=\{\w+LoadedAt\} />\s*</SafePanel>\s*</div>\s*\)\}`
       );
       expect(block.test(src), "panel must be guarded exactly as written").toBe(true);
     });
@@ -41,5 +41,35 @@ describe("\"Where these items are now\" on the DC form", () => {
     // The card is given item ids only: no setter, no handler, nothing it could change.
     const call = src.slice(src.indexOf("<DcItemsWherePanel"), src.indexOf("/>", src.indexOf("<DcItemsWherePanel")));
     expect(/set[A-Z]|on[A-Z]\w*=/.test(call)).toBe(false);
+  });
+});
+
+describe("Next step on the PO, GRN and DC pages", () => {
+  const nextStepBlock = (src: string, name: string) => {
+    const start = src.indexOf(`const ${name}: NextStep | null =`);
+    expect(start, `${name} defined`).toBeGreaterThan(0);
+    return src.slice(start, src.indexOf(";\n", start));
+  };
+
+  it("PO: only the page's own approve, issue and record-receipt actions", () => {
+    const block = nextStepBlock(read("src/pages/PurchaseOrderDetail.tsx"), "poNextStep");
+    const handlers = [...block.matchAll(/onClick: \(\) => (\w+)\.mutate\(\)/g)].map((m) => m[1]);
+    expect([...new Set(handlers)].sort()).toEqual(["approveMutation", "createGrnMutation", "issueMutation"]);
+  });
+
+  it("DC: only the page's own approve, issue and record-return actions", () => {
+    const block = nextStepBlock(read("src/pages/DeliveryChallanDetail.tsx"), "dcNextStep");
+    const handlers = [...block.matchAll(/onClick: (?:\(\) => )?(\w+)/g)].map((m) => m[1]);
+    expect([...new Set(handlers)].sort()).toEqual(["approveMutation", "createGrnMutation", "handleIssue"]);
+  });
+
+  it("GRN: only scrolls to a stage or opens the Inward Receipt Queue; it saves nothing", () => {
+    const block = nextStepBlock(read("src/pages/GRNDetail.tsx"), "grnNextStep");
+    expect(block).not.toMatch(/mutate|save|rpc|supabase/i);
+    expect([...block.matchAll(/goToStage\("([\w-]+)"\)/g)].map((m) => m[1])).toEqual(["grn-stage-1", "grn-stage-2"]);
+    expect(block).toContain('navigate("/storekeeper-queue")');
+    const src = read("src/pages/GRNDetail.tsx");
+    expect(src).toContain('id="grn-stage-1"');
+    expect(src).toContain('id="grn-stage-2"');
   });
 });

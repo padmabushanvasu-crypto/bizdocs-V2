@@ -48,6 +48,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { SafePanel } from "@/components/SafePanel";
 import { DocumentFlowPanel } from "@/components/DocumentFlowPanel";
+import type { NextStep } from "@/components/DocumentFlowView";
 import { useCanEdit } from "@/hooks/useCanEdit";
 
 const DELETION_REASONS_DC_DETAIL = [
@@ -587,6 +588,20 @@ export default function DeliveryChallanDetail() {
   const items = dc.line_items || [];
   const isReturnable = RETURNABLE_DC_TYPES.includes(dc.dc_type);
   const isDeleted = dc.status === "deleted";
+  // New layout only: the Document flow panel's Next step. Each branch is the
+  // same action, under the same condition, as a button this page already shows.
+  const dcNextStep: NextStep | null =
+    isApprover && dc.status === "pending_approval"
+      ? { label: "Approve DC", onClick: () => approveMutation.mutate(), disabled: approveMutation.isPending }
+      : dc.status === "pending_approval"
+      ? { label: "Approval", waitingFor: "an approver" }
+      : isInwardTeam && dc.status === "draft" && (dc as any).approved_at
+      ? { label: "Issue DC", onClick: handleIssue, disabled: issueMutation.isPending }
+      : dc.status === "draft" && (dc as any).approved_at
+      ? { label: "Issue DC", waitingFor: "the inward team" }
+      : isReturnable && ["issued", "partially_returned"].includes(dc.status) && !isDeleted
+      ? { label: "Record return", onClick: () => createGrnMutation.mutate(), disabled: createGrnMutation.isPending }
+      : null;
   // Terminal: material came back without the job work being done. Read-only; DB refuses any status move out.
   const isClosedUnprocessed = dc.status === "closed_unprocessed";
   // Matches rpc_set_dc_line_sources' own gate — the Source link only shows
@@ -1103,7 +1118,7 @@ export default function DeliveryChallanDetail() {
       {newUx && id && (
         <div className="no-print print:hidden">
           <SafePanel name="document flow">
-            <DocumentFlowPanel type="dc" id={id} status={dc.status} refreshKey={dcLoadedAt} />
+            <DocumentFlowPanel type="dc" id={id} status={dc.status} docNumber={dc.dc_number} nextStep={dcNextStep} refreshKey={dcLoadedAt} />
           </SafePanel>
         </div>
       )}

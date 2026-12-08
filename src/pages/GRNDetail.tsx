@@ -64,6 +64,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { SafePanel } from "@/components/SafePanel";
 import { DocumentFlowPanel } from "@/components/DocumentFlowPanel";
+import type { NextStep } from "@/components/DocumentFlowView";
+import { getRoleAccess, type AppRole } from "@/lib/role-access";
 import { isEditApprover, friendlyEditRequestError } from "@/lib/permissions";
 import { fetchGrnConversionOptions, isTransformSelection, type GrnConversionOption } from "@/lib/item-conversions-api";
 import { fetchCompanySettings } from "@/lib/settings-api";
@@ -3318,6 +3320,28 @@ export default function GRNDetail() {
   const anyLineStoreConfirmed = (g.store_confirmed === true) || s1Lines.some((l) => (l as any).store_confirmed === true);
   const s2Editable = s2RoleAllowed && s2Done && (stage === "quality_done" || stage === "awaiting_store") && !anyLineStoreConfirmed && !isDeletedOrCancelled;
 
+  // New layout only: the Document flow panel's Next step. It scrolls to the
+  // stage on this page, or opens the Inward Receipt Queue as "Go to Queue"
+  // does. It saves nothing; the stage's own Save does that, as today.
+  const goToStage = (stageId: string) => document.getElementById(stageId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const grnNextStep: NextStep | null = isDeletedOrCancelled
+    ? null
+    : pendingFinanceApproval
+    ? { label: "Stage 1 approval", waitingFor: "finance" }
+    : stage === "draft" || stage === "quantitative_pending"
+    ? s1RoleAllowed
+      ? { label: "Record goods receipt", onClick: () => goToStage("grn-stage-1") }
+      : { label: "Goods receipt", waitingFor: "the inward team" }
+    : stage === "quality_pending"
+    ? s2RoleAllowed
+      ? { label: "Do QC", onClick: () => goToStage("grn-stage-2") }
+      : { label: "QC", waitingFor: "the QC team" }
+    : showStorePanel
+    ? getRoleAccess(role as AppRole, "storekeeper-queue").canView
+      ? { label: "Post to Store", onClick: () => navigate("/storekeeper-queue") }
+      : { label: "Post to Store", waitingFor: "Store" }
+    : null;
+
   // Legacy alias — any line that blocks the save button at all
   const overQtyLines = beyondToleranceItems.map((t) => t.line);
   const ncItemsWithData = ncSummaries.filter((s) => s.non_conforming_qty > 0);
@@ -3487,7 +3511,7 @@ export default function GRNDetail() {
       {newUx && id && (
         <div className="no-print print:hidden">
           <SafePanel name="document flow">
-            <DocumentFlowPanel type="grn" id={id} status={stage} refreshKey={grnLoadedAt} />
+            <DocumentFlowPanel type="grn" id={id} status={stage} docNumber={g.grn_number} nextStep={grnNextStep} refreshKey={grnLoadedAt} />
           </SafePanel>
         </div>
       )}
@@ -3503,7 +3527,7 @@ export default function GRNDetail() {
       {/* ═══════════════════════════════════════════════════════════════════
           STAGE 1 — GOODS RECEIPT
       ═══════════════════════════════════════════════════════════════════ */}
-      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden no-print">
+      <div id="grn-stage-1" className="rounded-xl border border-slate-200 bg-white overflow-hidden no-print scroll-mt-4">
         <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold text-slate-900">Stage 1 · Goods receipt</h2>
@@ -3918,7 +3942,7 @@ export default function GRNDetail() {
           STAGE 2 — QUALITY INSPECTION
       ═══════════════════════════════════════════════════════════════════ */}
       {s2Visible && (
-        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden no-print">
+        <div id="grn-stage-2" className="rounded-xl border border-slate-200 bg-white overflow-hidden no-print scroll-mt-4">
           <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-slate-900">Stage 2 · Quality inspection</h2>
