@@ -117,7 +117,14 @@ describe("StockAlertsBoard — new layout", () => {
     vi.restoreAllMocks();
   });
 
-  it("is off by default: the table is exactly as before", async () => {
+  it("is on by default", async () => {
+    renderBoard(true);
+    await screen.findByText("TEST PIVOT");
+    expect(headerTexts()).toEqual(["Item", "Short by", "Process flow", "What to do"]);
+  });
+
+  it("when turned off, the table is exactly as before", async () => {
+    localStorage.setItem("bizdocs_flag_newux", "off");
     renderBoard();
     await screen.findByText("TEST PIVOT");
     expect(headerTexts()).toEqual(OLD_HEADERS);

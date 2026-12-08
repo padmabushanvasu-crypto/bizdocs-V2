@@ -46,7 +46,8 @@ describe("AppSidebar — new layout", () => {
     role = "admin";
   });
 
-  it("is the old menu by default", () => {
+  it("is the old menu when the new layout is turned off", () => {
+    localStorage.setItem("bizdocs_flag_newux", "off");
     draw();
     expect(labels()).toEqual([
       "DASHBOARD", "PROCUREMENT", "INWARD & QC", "PRODUCTION & JOB WORK", "INVENTORY & STORES", "DISPATCH", "FINANCE & COMPLIANCE", "MASTERS & SETUP",
@@ -55,8 +56,7 @@ describe("AppSidebar — new layout", () => {
     expect(screen.getByText("Dashboard")).toBeInTheDocument();
   });
 
-  it("with the switch on, follows the flow and keeps More modules folded", () => {
-    localStorage.setItem("bizdocs_flag_newux", "on");
+  it("by default follows the flow and keeps More modules folded", () => {
     draw();
     expect(labels()).toEqual([
       "Home", "1Purchase", "2GRN and QC", "3Stores", "4Production", "5Job work", "6Dispatch", "Check", "Masters and setup", "More modules(9)",
