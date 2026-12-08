@@ -16,14 +16,14 @@ describe("MobileNav — new layout", () => {
     role = "admin";
   });
 
-  it("is the old bar by default", () => {
+  it("is the old bar when the new layout is turned off", () => {
+    localStorage.setItem("bizdocs_flag_newux", "off");
     draw();
     expect(tabLabels()).toEqual(["Home", "Work Orders", "Invoices", "Items"]);
     expect(screen.getByRole("button", { name: "More" })).toBeInTheDocument();
   });
 
-  it("with the switch on, shows daily pages and the flow-order menu with More modules folded", () => {
-    localStorage.setItem("bizdocs_flag_newux", "on");
+  it("by default shows daily pages and the flow-order menu with More modules folded", () => {
     draw();
     expect(tabLabels()).toEqual(["Home", "GRN", "DC", "Stock"]);
     fireEvent.click(screen.getByRole("button", { name: "Menu" }));

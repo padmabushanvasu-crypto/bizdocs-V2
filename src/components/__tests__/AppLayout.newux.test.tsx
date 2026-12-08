@@ -33,14 +33,14 @@ function renderAt(url: string) {
 describe("AppLayout — new layout switch", () => {
   beforeEach(() => localStorage.clear());
 
-  it("shows no breadcrumb bar by default", () => {
+  it("shows no breadcrumb bar when the new layout is turned off", () => {
+    localStorage.setItem("bizdocs_flag_newux", "off");
     renderAt("/grn/abc");
     expect(screen.getByText("GRN page")).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "breadcrumb" })).toBeNull();
   });
 
-  it("shows the breadcrumb bar when the switch is on", () => {
-    localStorage.setItem("bizdocs_flag_newux", "on");
+  it("shows the breadcrumb bar by default", () => {
     renderAt("/grn/abc");
     const nav = screen.getByRole("navigation", { name: "breadcrumb" });
     expect(nav.textContent).toContain("Home");
@@ -55,10 +55,11 @@ describe("AppLayout — new layout switch", () => {
     first.unmount();
     renderAt("/grn?newux=off");
     expect(screen.queryByRole("navigation", { name: "breadcrumb" })).toBeNull();
-    expect(localStorage.getItem("bizdocs_flag_newux")).toBeNull();
+    expect(localStorage.getItem("bizdocs_flag_newux")).toBe("off");
   });
 
   it("item flow alone does not turn the breadcrumb bar on", () => {
+    localStorage.setItem("bizdocs_flag_newux", "off");
     localStorage.setItem("bizdocs_flag_itemflow", "on");
     renderAt("/grn");
     expect(screen.queryByRole("navigation", { name: "breadcrumb" })).toBeNull();

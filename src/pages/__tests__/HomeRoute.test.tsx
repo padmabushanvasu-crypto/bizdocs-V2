@@ -25,13 +25,14 @@ describe("Home", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it("is the dashboard by default", () => {
+  it("is the work queue by default", () => {
     draw();
-    expect(screen.getByText("Old dashboard page")).toBeInTheDocument();
-    expect(screen.queryByText("Work queue page")).toBeNull();
+    expect(screen.getByText("Work queue page")).toBeInTheDocument();
+    expect(screen.queryByText("Old dashboard page")).toBeNull();
   });
 
-  it("item flow alone does not change Home", () => {
+  it("is the dashboard when the new layout is turned off, even with item flow on", () => {
+    localStorage.setItem("bizdocs_flag_newux", "off");
     localStorage.setItem("bizdocs_flag_itemflow", "on");
     draw();
     expect(screen.getByText("Old dashboard page")).toBeInTheDocument();

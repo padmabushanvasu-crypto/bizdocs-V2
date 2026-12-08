@@ -64,10 +64,12 @@ const headerTexts = () => screen.getAllByRole("columnheader").map((h) => h.textC
 describe("StockAlertsBoard — process-flow column", () => {
   beforeEach(() => {
     localStorage.clear();
+    // These tests are about the old table; the new layout is on by default, so turn it off here.
+    localStorage.setItem("bizdocs_flag_newux", "off");
     fake = createFakeSupabase((q) => ({ data: DATA[q.table] ?? [] }));
   });
 
-  it("is off by default: same 12 columns, none of the new reads", async () => {
+  it("is off when both switches are off: same 12 columns, none of the new reads", async () => {
     renderBoard(true);
     await screen.findByText("TEST PIVOT");
     expect(headerTexts()).toEqual([
