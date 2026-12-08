@@ -34,6 +34,12 @@ export interface TraceNode {
   lines: string[];
   href?: string;
   children: TraceNode[];
+  /** The recorded status of a GRN or DC node, as stored. */
+  status?: { kind: "grn" | "dc"; value: string };
+  /** A short statement for compact display. When absent, `lines` are used. */
+  brief?: string;
+  /** What the database says is still to be done here, in its own words. */
+  action?: { label: string; note: string };
 }
 
 export interface TraceResult {
@@ -151,7 +157,12 @@ class Walk {
   seen = new Set<string>();
   itemCodes = new Map<string, string>();
   dcAllocCache = new Map<string, DcAllocRow[]>();
-  constructor(readonly companyId: string) {}
+  /**
+   * directOnly: stop after the documents directly linked to the start (one
+   * step each way) and say nothing about the rest. Used by the Document flow
+   * panel on a PO / GRN / DC page; the Trace page walks the whole trail.
+   */
+  constructor(readonly companyId: string, readonly directOnly = false) {}
 
   /** A document reached a second time is not walked again; it is pointed at instead of left blank. */
   seenNode(key: string): TraceNode {
@@ -164,6 +175,7 @@ class Walk {
   }
   /** False once the page is as large as it is allowed to get; records that it stopped. */
   room(depth: number): boolean {
+    if (this.directOnly && depth > 1) return false;
     if (depth > TRACE_MAX_DEPTH || this.nodes >= TRACE_MAX_NODES) {
       this.truncated = true;
       return false;
@@ -172,6 +184,10 @@ class Walk {
   }
   stopNode(key: string): TraceNode {
     return this.node("gap", `stop-${key}`, "The trail continues", ["It is longer than this page shows. Start a new trace from the last document above."]);
+  }
+  /** What to return where the walk stops: nothing when only direct links were asked for. */
+  stop(key: string): TraceNode[] {
+    return this.directOnly ? [] : [this.stopNode(key)];
   }
 
   async loadItemCodes(itemIds: (string | null)[]) {
@@ -186,22 +202,28 @@ class Walk {
   }
 
   grnNode(g: GrnRow, extra: string[] = []): TraceNode {
-    return this.node(
+    const n = this.node(
       "grn",
       `grn-${g.id}-${this.nodes}`,
       g.grn_number ?? "(GRN without number)",
       [[dateText(g.grn_date), g.vendor_name ?? "", statusText(g.grn_stage)].filter(Boolean).join(" · "), ...extra],
       `/grn/${g.id}`
     );
+    if (g.grn_stage) n.status = { kind: "grn", value: g.grn_stage };
+    n.brief = extra.filter(Boolean).join(" · ");
+    return n;
   }
   dcNode(d: DcRow, extra: string[] = []): TraceNode {
-    return this.node(
+    const n = this.node(
       "dc",
       `dc-${d.id}-${this.nodes}`,
       d.dc_number ?? "(DC without number)",
       [[dateText(d.dc_date), d.party_name ?? "", statusText(d.status)].filter(Boolean).join(" · "), ...extra],
       `/delivery-challans/${d.id}`
     );
+    if (d.status) n.status = { kind: "dc", value: d.status };
+    n.brief = extra.filter(Boolean).join(" · ");
+    return n;
   }
 
   async grnLines(grnId: string): Promise<GrnLineRow[]> {
@@ -221,7 +243,7 @@ class Walk {
 
   /** Children for a GRN: one node per line, each with what happened to that line. */
   async grnWentTo(g: GrnRow, depth: number, onlyLineIds?: Set<string>): Promise<TraceNode[]> {
-    if (!this.room(depth)) return [this.stopNode(`grn-${g.id}`)];
+    if (!this.room(depth)) return this.stop(`grn-${g.id}`);
     const visitKey = `down:grn:${g.id}:${onlyLineIds ? [...onlyLineIds].sort().join(",") : "*"}`;
     if (this.seen.has(visitKey)) return [this.seenNode(visitKey)];
     this.seen.add(visitKey);
@@ -264,12 +286,12 @@ class Walk {
       ]);
 
       if (num(line.store_confirmed_qty) > 0) {
-        lineNode.children.push(
-          this.node("store", `store-${line.id}`, "Posted to Store", [
-            qty(line.store_confirmed_qty, line.unit),
-            "Store stock is pooled, not kept by lot. The trail for this quantity ends here.",
-          ])
-        );
+        const storeNode = this.node("store", `store-${line.id}`, "Posted to Store", [
+          qty(line.store_confirmed_qty, line.unit),
+          "Store stock is pooled, not kept by lot. The trail for this quantity ends here.",
+        ]);
+        storeNode.brief = qty(line.store_confirmed_qty, line.unit);
+        lineNode.children.push(storeNode);
         this.gaps.add("Material posted to Store joins free stock, which is not tracked by lot. A trail cannot continue through Store.");
       }
 
@@ -308,12 +330,13 @@ class Walk {
       // What is still on the GRN line, in the database's own words.
       const next = nextByLine.get(line.id);
       if (next && num(next.held_available) > 0 && (next.next_action === "post_to_store" || next.next_action === "post_goods_receipt")) {
-        lineNode.children.push(
-          this.node("pending", `held-${line.id}`, "Still on this GRN", [
-            `${qty(next.held_available, line.unit)} · ${next.action_label ?? ""}`,
-            next.after_message ?? "",
-          ])
-        );
+        const heldNode = this.node("pending", `held-${line.id}`, "Still on this GRN", [
+          `${qty(next.held_available, line.unit)} · ${next.action_label ?? ""}`,
+          next.after_message ?? "",
+        ]);
+        heldNode.brief = qty(next.held_available, line.unit);
+        if (next.action_label) heldNode.action = { label: next.action_label, note: next.after_message ?? "" };
+        lineNode.children.push(heldNode);
       }
       if (lineNode.children.length === 0) {
         lineNode.children.push(this.node("pending", `none-${line.id}`, "Nothing recorded after this GRN line yet", []));
@@ -325,7 +348,7 @@ class Walk {
 
   /** Children for a DC (optionally one item): returns received on GRNs, and what is still out. */
   async dcWentTo(d: DcRow, depth: number, itemId?: string | null): Promise<TraceNode[]> {
-    if (!this.room(depth)) return [this.stopNode(`dc-${d.id}`)];
+    if (!this.room(depth)) return this.stop(`dc-${d.id}`);
     const visitKey = `down:dc:${d.id}:${itemId ?? "*"}`;
     if (this.seen.has(visitKey)) return [this.seenNode(visitKey)];
     this.seen.add(visitKey);
@@ -392,7 +415,7 @@ class Walk {
   // ── Where it came from ───────────────────────────────────────────────────
 
   async grnCameFrom(g: GrnRow, depth: number, onlyLineIds?: Set<string>): Promise<TraceNode[]> {
-    if (!this.room(depth)) return [this.stopNode(`grn-up-${g.id}`)];
+    if (!this.room(depth)) return this.stop(`grn-up-${g.id}`);
     const visitKey = `up:grn:${g.id}:${onlyLineIds ? [...onlyLineIds].sort().join(",") : "*"}`;
     if (this.seen.has(visitKey)) return [this.seenNode(visitKey)];
     this.seen.add(visitKey);
@@ -431,7 +454,7 @@ class Walk {
 
   /** Where the material on one DC line came from: GRN lots it drew, else Store. */
   async dcLineCameFrom(d: DcRow, line: DcLineRow, depth: number): Promise<TraceNode[]> {
-    if (!this.room(depth)) return [this.stopNode(`dc-up-${line.id}`)];
+    if (!this.room(depth)) return this.stop(`dc-up-${line.id}`);
     const visitKey = `up:dcline:${line.id}`;
     if (this.seen.has(visitKey)) return [this.seenNode(visitKey)];
     this.seen.add(visitKey);
@@ -442,9 +465,9 @@ class Walk {
     if (!this.dcAllocCache.has(d.id)) this.dcAllocCache.set(d.id, await this.liveDcAllocs("dc_id", [d.id]));
     const allocs = line.item_id ? this.dcAllocCache.get(d.id)!.filter((a) => a.item_id === line.item_id) : [];
     if (allocs.length === 0) {
-      lineNode.children.push(
-        this.node("store", `fromstore-${line.id}`, "Issued from Store", ["Store stock is pooled, not kept by lot. The trail stops here."])
-      );
+      const fromStore = this.node("store", `fromstore-${line.id}`, "Issued from Store", ["Store stock is pooled, not kept by lot. The trail stops here."]);
+      fromStore.brief = "";
+      lineNode.children.push(fromStore);
       this.gaps.add("Material issued from Store cannot be traced further back, because free stock is not tracked by lot.");
       return [lineNode];
     }
@@ -519,4 +542,40 @@ export async function fetchTrace(type: TraceDocType, id: string): Promise<TraceR
   for (const line of lines) cameFrom.push(...(await walk.dcLineCameFrom(d, line, 1)));
   const wentTo = await walk.dcWentTo(d, 1);
   return { start: { type, number: d.dc_number ?? "", id: d.id }, header, cameFrom, wentTo, gaps: [...walk.gaps], truncated: walk.truncated };
+}
+
+export interface DirectLinks {
+  number: string;
+  status: string | null;
+  cameFrom: TraceNode[];
+  wentTo: TraceNode[];
+  gaps: string[];
+}
+
+/**
+ * The documents directly linked to one GRN or DC: one step back and one step
+ * forward, by the same stored links and the same rules as the full trail.
+ * Throws on any read error.
+ */
+export async function fetchDirectLinks(type: TraceDocType, id: string): Promise<DirectLinks> {
+  const companyId = await getCompanyId();
+  if (!companyId) throw new Error("Document flow: no company for this login.");
+  const walk = new Walk(companyId, true);
+
+  if (type === "grn") {
+    const g = (await byIds<GrnRow>("the GRN", "grns", GRN_COLS, companyId, "id", [id]))[0];
+    if (!g) throw new Error("Document flow: this GRN was not found for your company.");
+    const cameFrom = await walk.grnCameFrom(g, 1);
+    const wentTo = await walk.grnWentTo(g, 1);
+    return { number: g.grn_number ?? "", status: g.grn_stage ?? null, cameFrom, wentTo, gaps: [...walk.gaps] };
+  }
+
+  const d = (await byIds<DcRow>("the DC", "delivery_challans", DC_COLS, companyId, "id", [id]))[0];
+  if (!d) throw new Error("Document flow: this DC was not found for your company.");
+  const lines = await walk.dcLines(d.id);
+  await walk.loadItemCodes(lines.map((l) => l.item_id));
+  const cameFrom: TraceNode[] = [];
+  for (const line of lines) cameFrom.push(...(await walk.dcLineCameFrom(d, line, 1)));
+  const wentTo = await walk.dcWentTo(d, 1);
+  return { number: d.dc_number ?? "", status: d.status ?? null, cameFrom, wentTo, gaps: [...walk.gaps] };
 }

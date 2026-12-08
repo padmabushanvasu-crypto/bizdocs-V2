@@ -45,6 +45,11 @@ import {
 import { DcInvoiceStatusBadge } from "@/components/DcInvoiceStatusBadge";
 import { logAudit } from "@/lib/audit-api";
 import { useAuth } from "@/hooks/useAuth";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { SafePanel } from "@/components/SafePanel";
+import { DocumentFlowPanel } from "@/components/DocumentFlowPanel";
+import type { NextStep } from "@/components/DocumentFlowView";
+import { DcStockRefusal, refusedItemCode } from "@/components/DcStockRefusal";
 import { useCanEdit } from "@/hooks/useCanEdit";
 
 const DELETION_REASONS_DC_DETAIL = [
@@ -158,12 +163,16 @@ export default function DeliveryChallanDetail() {
   // "chosen GRN source no longer available" / "not enough in Store" error —
   // see issueMutation's onError below.
   const [sourceChangeLine, setSourceChangeLine] = useState<{ dcLineId: string; itemLabel: string; lineQty: number; unit: string | null } | null>(null);
+  // New layout only: the database's "Insufficient stock" message, kept so the
+  // page can show where that item's stock is under it. Shown only with ?newux=on.
+  const [stockRefusal, setStockRefusal] = useState<string | null>(null);
 
   const handleOpenJCDialog = () => {
     setJcDialogOpen(true);
   };
 
-  const { data: dc, isLoading } = useQuery({
+  const newUx = useFeatureFlag("newux");
+  const { data: dc, isLoading, dataUpdatedAt: dcLoadedAt } = useQuery({
     queryKey: ["delivery-challan", id],
     queryFn: () => fetchDeliveryChallan(id!),
     enabled: !!id,
@@ -471,11 +480,13 @@ export default function DeliveryChallanDetail() {
   const issueMutation = useMutation({
     mutationFn: () => issueDeliveryChallan(id!),
     onSuccess: () => {
+      setStockRefusal(null);
       queryClient.invalidateQueries({ queryKey: ["delivery-challan", id] });
       queryClient.invalidateQueries({ queryKey: ["delivery-challans"] });
       toast({ title: "DC Issued", description: "The DC has been issued." });
     },
     onError: async (err: any) => {
+      setStockRefusal(refusedItemCode(err?.message) ? err.message : null);
       // The eligibility pre-check in handleIssue should normally catch this
       // before the RPC ever runs — but if the server still raises it (a
       // stage's eligible_qty moved between the check and the call), show the
@@ -583,6 +594,21 @@ export default function DeliveryChallanDetail() {
   const items = dc.line_items || [];
   const isReturnable = RETURNABLE_DC_TYPES.includes(dc.dc_type);
   const isDeleted = dc.status === "deleted";
+  // New layout only: the Document flow panel's Next step. Each branch is the
+  // same action, under the same condition, as a button this page already shows.
+  const dcApprovedAt = (dc as { approved_at?: string | null }).approved_at;
+  const dcNextStep: NextStep | null =
+    isApprover && dc.status === "pending_approval"
+      ? { label: "Approve DC", onClick: () => approveMutation.mutate(), disabled: approveMutation.isPending }
+      : dc.status === "pending_approval"
+      ? { label: "Approval", waitingFor: "an approver" }
+      : isInwardTeam && dc.status === "draft" && dcApprovedAt
+      ? { label: "Issue DC", onClick: handleIssue, disabled: issueMutation.isPending }
+      : dc.status === "draft" && dcApprovedAt
+      ? { label: "Issue DC", waitingFor: "the inward team" }
+      : isReturnable && ["issued", "partially_returned"].includes(dc.status) && !isDeleted
+      ? { label: "Record return", onClick: () => createGrnMutation.mutate(), disabled: createGrnMutation.isPending }
+      : null;
   // Terminal: material came back without the job work being done. Read-only; DB refuses any status move out.
   const isClosedUnprocessed = dc.status === "closed_unprocessed";
   // Matches rpc_set_dc_line_sources' own gate — the Source link only shows
@@ -1094,6 +1120,27 @@ export default function DeliveryChallanDetail() {
           )}
         </div>
       </div>
+
+      {/* New layout only (?newux=on): where the stock is, under a refused issue. */}
+      {newUx && stockRefusal && (
+        <SafePanel name="stock refusal">
+          <DcStockRefusal
+            message={stockRefusal}
+            itemId={(dc.line_items ?? []).find((li) => li.item_code === refusedItemCode(stockRefusal) && li.item_id)?.item_id ?? null}
+            editHref={canEditDC ? `/delivery-challans/${id}/edit` : undefined}
+            onDismiss={() => setStockRefusal(null)}
+          />
+        </SafePanel>
+      )}
+
+      {/* New layout only (?newux=on): read-only document flow. Off by default. */}
+      {newUx && id && (
+        <div className="no-print print:hidden">
+          <SafePanel name="document flow">
+            <DocumentFlowPanel type="dc" id={id} status={dc.status} docNumber={dc.dc_number} nextStep={dcNextStep} refreshKey={dcLoadedAt} />
+          </SafePanel>
+        </div>
+      )}
 
       {/* Job Card reminder banner — shown when DC is issued but no Job Cards created yet */}
       {dc.status === "issued" && isJobWorkDC && dcJobCardCount === 0 && (

@@ -31,6 +31,10 @@ import { DocumentActions } from "@/components/DocumentActions";
 import { DocumentSignature } from "@/components/DocumentSignature";
 import { useRoleAccess } from "@/hooks/useRoleAccess";
 import { useAuth } from "@/hooks/useAuth";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { SafePanel } from "@/components/SafePanel";
+import { DocumentFlowPanel } from "@/components/DocumentFlowPanel";
+import type { NextStep } from "@/components/DocumentFlowView";
 import { useCanEdit } from "@/hooks/useCanEdit";
 
 const statusClass: Record<string, string> = {
@@ -84,7 +88,8 @@ export default function PurchaseOrderDetail() {
   const [paymentNotes, setPaymentNotes] = useState("");
   const [printPreview, setPrintPreview] = useState(false);
 
-  const { data: po, isLoading } = useQuery({
+  const newUx = useFeatureFlag("newux");
+  const { data: po, isLoading, dataUpdatedAt: poLoadedAt } = useQuery({
     queryKey: ["purchase-order", id],
     queryFn: () => fetchPurchaseOrder(id!),
     enabled: !!id,
@@ -249,6 +254,20 @@ export default function PurchaseOrderDetail() {
   const poExchangeRate = po.exchange_rate || 1;
   const charges = po.additional_charges || [];
   const canRecordReceipt = ["approved", "issued", "partially_received"].includes(po.status) && po.status !== "deleted";
+  // New layout only: the Document flow panel's Next step. Each branch is the
+  // same action, under the same condition, as a button this page already shows.
+  const poNextStep: NextStep | null =
+    isFinanceOrAdmin && po.status === "pending_approval"
+      ? { label: "Approve", onClick: () => approveMutation.mutate(), disabled: approveMutation.isPending }
+      : po.status === "pending_approval"
+      ? { label: "Approval", waitingFor: "finance" }
+      : isPurchaseTeam && (po.status === "approved" || (po.status === "draft" && po.approved_at))
+      ? { label: "Issue PO", onClick: () => issueMutation.mutate(), disabled: issueMutation.isPending }
+      : (po.status === "draft" || po.status === "approved") && !(isPurchaseTeam && (po.status === "approved" || po.approved_at))
+      ? { label: "Issue PO", onClick: () => issueMutation.mutate(), disabled: issueMutation.isPending }
+      : canRecordReceipt
+      ? { label: "Record receipt", onClick: () => createGrnMutation.mutate(), disabled: createGrnMutation.isPending }
+      : null;
   // Alt. Qty / Alt. Unit columns: shown on screen always, hidden in print unless at least one line uses them.
   const hasAltQty = items.some((i: any) => Number(i.quantity_2) > 0);
   const altPrintHidden = hasAltQty ? "" : " print:hidden";
@@ -480,6 +499,15 @@ export default function PurchaseOrderDetail() {
           )}
         </div>
       </div>
+
+      {/* New layout only (?newux=on): read-only document flow. Off by default. */}
+      {newUx && id && (
+        <div className="no-print print:hidden">
+          <SafePanel name="document flow">
+            <DocumentFlowPanel type="po" id={id} status={po.status} docNumber={po.po_number} nextStep={poNextStep} refreshKey={poLoadedAt} />
+          </SafePanel>
+        </div>
+      )}
 
       {/* Document Preview */}
       <div className={`paper-card space-y-4 po-print-wrapper${printPreview ? " print-preview-active" : ""}${compactClass}`}>

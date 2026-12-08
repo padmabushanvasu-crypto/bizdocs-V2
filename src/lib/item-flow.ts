@@ -9,6 +9,9 @@
 //   On GRN           → v_item_grn_held (governance Stage B2.8, "one read")
 //   Out on DC        → v_dc_line_return_position.pending_qty
 //   On order         → stock_alerts.on_order_qty
+//   Awaiting next    → items.stock_awaiting_process (governance Stage B3):
+//   process            made, back in the factory, still needs an outside
+//                      process. Not Store; never added to Store.
 // Store and the others are never added together (closing stock = stock_free).
 
 export interface RouteStage {
@@ -45,11 +48,13 @@ export interface ItemFlowInput {
   route: RouteStage[];
   dcLines: OpenDcLine[];
   grnHeld: GrnHeld | null;
+  /** items.stock_awaiting_process, as recorded. Optional; 0 when absent. */
+  awaiting?: number;
 }
 
 /** here = material is at this step now. waiting = in the factory, waiting to go to this step. */
 export type PositionMark = "here" | "waiting";
-export type PositionSource = "store" | "dc" | "grn" | "on_order";
+export type PositionSource = "store" | "awaiting" | "dc" | "grn" | "on_order";
 
 export interface FlowPosition {
   source: PositionSource;
@@ -73,6 +78,8 @@ export interface FlowStep {
 
 export interface ItemFlow {
   hasOwnRoute: boolean;
+  /** The item's own unit, as recorded on the item. Empty when none is recorded. */
+  unit: string;
   steps: FlowStep[];
   /** Material that exists but cannot be tied to one step. Never guessed onto the route. */
   other: FlowPosition[];
@@ -242,6 +249,16 @@ export function buildItemFlow(input: ItemFlowInput): ItemFlow {
     }
   }
 
+  // Awaiting next process — made, waiting to go out for its next outside step.
+  // The item total does not say which step, so it is not placed on the route.
+  const awaiting = Number(input.awaiting ?? 0);
+  if (awaiting !== 0) {
+    other.push({
+      source: "awaiting", mark: "waiting", qty: awaiting, unit,
+      text: `${qtyText(awaiting, unit)} awaiting the next outside process (not in Store)`,
+    });
+  }
+
   // Store — shown as recorded, including a negative balance.
   if (input.stockFree !== 0) {
     steps[storeIndex].positions.push({
@@ -296,5 +313,5 @@ export function buildItemFlow(input: ItemFlowInput): ItemFlow {
     }
   }
 
-  return { hasOwnRoute, steps, other, summary, routeNote };
+  return { hasOwnRoute, unit, steps, other, summary, routeNote };
 }

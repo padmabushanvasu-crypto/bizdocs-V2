@@ -2,21 +2,33 @@
 // call. A switch is OFF unless this browser has turned it on, so a new screen
 // element ships inert (CLAUDE.md §3.5) and operators see nothing until told.
 //
-// Turn a switch on or off from the address bar, on a page that calls
-// applyFlagFromUrl: add ?itemflow=on or ?itemflow=off to the URL.
+//   newux     the whole new layout: breadcrumbs, the new Reorder Alerts layout,
+//             the document panel, the DC stock panel, the work queue home.
+//             Turning it on also turns on everything under itemflow.
+//   itemflow  only the Process Flow column and the single-item flow page.
+//
+// Turn a switch on or off from the address bar on any signed-in page: add
+// ?newux=on or ?newux=off (or ?itemflow=…) to the URL.
 // Rollback is "switch it off" — no deploy needed.
 
-export type FeatureFlag = "itemflow";
+export type FeatureFlag = "itemflow" | "newux";
+
+export const FEATURE_FLAGS: FeatureFlag[] = ["itemflow", "newux"];
 
 const STORAGE_PREFIX = "bizdocs_flag_";
 
-export function isFlagOn(flag: FeatureFlag): boolean {
+function stored(flag: FeatureFlag): boolean {
   try {
     return localStorage.getItem(STORAGE_PREFIX + flag) === "on";
   } catch {
     // Storage blocked (private mode, policy): treat as off.
     return false;
   }
+}
+
+export function isFlagOn(flag: FeatureFlag): boolean {
+  if (flag === "itemflow") return stored("itemflow") || stored("newux");
+  return stored(flag);
 }
 
 /**
@@ -33,4 +45,9 @@ export function applyFlagFromUrl(flag: FeatureFlag, search: string): boolean {
     // Storage blocked: fall through to the read, which reports off.
   }
   return isFlagOn(flag);
+}
+
+/** Applies every known switch found in the URL. Safe to call on each navigation. */
+export function applyFlagsFromUrl(search: string): void {
+  for (const flag of FEATURE_FLAGS) applyFlagFromUrl(flag, search);
 }

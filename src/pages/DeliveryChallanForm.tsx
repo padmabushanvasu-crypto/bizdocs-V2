@@ -14,6 +14,9 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { SafePanel } from "@/components/SafePanel";
+import { DcItemsWherePanel } from "@/components/DcItemsWherePanel";
 import { useCanEdit } from "@/hooks/useCanEdit";
 import { logAudit } from "@/lib/audit-api";
 import { format } from "date-fns";
@@ -155,6 +158,7 @@ function emptyLineItem(serial: number): DCLineItem {
 export default function DeliveryChallanForm() {
   const { id } = useParams();
   const isEdit = !!id;
+  const newUx = useFeatureFlag("newux");
   const DRAFT_KEY = 'bizdocs_draft_dc';
   const navigate = useNavigate();
   const location = useLocation();
@@ -2106,6 +2110,13 @@ export default function DeliveryChallanForm() {
           <Plus className="h-4 w-4" /> Add Line Item
         </button>
       </div>
+
+      {/* New layout only (?newux=on): read-only "where these items are now". Off by default. */}
+      {newUx && (
+        <SafePanel name="where these items are">
+          <DcItemsWherePanel itemIds={lineItems.map((li, i) => li.item_id ?? itemIdByIndex.get(i) ?? null)} />
+        </SafePanel>
+      )}
 
       {/* Totals & Footer */}
       <div className="paper-card">

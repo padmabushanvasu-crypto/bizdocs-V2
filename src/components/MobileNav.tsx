@@ -27,6 +27,8 @@ import {
   Wrench,
   Layers,
   X,
+  ChevronRight,
+  Inbox,
   CheckCircle,
   MapPin,
   Recycle,
@@ -38,6 +40,8 @@ import { cn } from "@/lib/utils";
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useCurrentRole } from "@/hooks/useRoleAccess";
 import type { AppRole } from "@/lib/role-access";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { NAV_LAYOUT, activeNavGroup, activeNavUrl, canSeeItem, navLayoutForRole } from "@/lib/nav-layout";
 
 // TODO: Add badge query for critical alerts (e.g. from reorder-api)
 // const criticalCount = 0;
@@ -137,10 +141,32 @@ const MAIN_TABS = [
   { label: "Items", icon: Package, to: "/items", end: false },
 ];
 
+// New layout (?newux=on): the bottom bar keeps the pages used every day, and
+// the menu is the same flow-order list as the desktop sidebar (nav-layout.ts),
+// with More modules folded. The old bar and drawer below stay the default.
+const NEW_TABS = [
+  { label: "Home", icon: Inbox, to: "/", end: true },
+  { label: "GRN", icon: PackageCheck, to: "/grn", end: false },
+  { label: "DC", icon: Truck, to: "/delivery-challans", end: false },
+  { label: "Stock", icon: BarChart3, to: "/stock-register", end: false },
+];
+const NAV_ITEM_BY_URL = new Map(NAV_LAYOUT.flatMap((g) => g.items).map((i) => [i.url, i]));
+
 export function MobileNav() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const location = useLocation();
   const currentRole = useCurrentRole();
+  const newUx = useFeatureFlag("newux");
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    const active = activeNavGroup(location.pathname);
+    return Object.fromEntries(NAV_LAYOUT.map((g) => [g.id, g.openByDefault || g.id === active]));
+  });
+  const tabs = newUx
+    ? NEW_TABS.filter((t) => {
+        const item = NAV_ITEM_BY_URL.get(t.to);
+        return !!item && canSeeItem(item, currentRole);
+      })
+    : MAIN_TABS;
 
   const isActive = (to: string, end: boolean) => {
     if (end) return location.pathname === to;
@@ -152,7 +178,7 @@ export function MobileNav() {
       {/* Bottom bar — 5 tabs */}
       <nav className="fixed bottom-0 left-0 right-0 z-50 bg-card border-t border-border md:hidden">
         <div className="flex items-center justify-around h-14">
-          {MAIN_TABS.map((tab) => {
+          {tabs.map((tab) => {
             const active = isActive(tab.to, tab.end);
             return (
               <NavLink
@@ -179,7 +205,7 @@ export function MobileNav() {
               <MoreHorizontal className="h-5 w-5" />
               {/* TODO: show red dot badge for critical alerts */}
             </div>
-            <span className="text-[10px] font-medium">More</span>
+            <span className="text-[10px] font-medium">{newUx ? "Menu" : "More"}</span>
           </button>
         </div>
       </nav>
@@ -199,6 +225,51 @@ export function MobileNav() {
             </SheetClose>
           </SheetHeader>
 
+          {newUx ? (
+          <div className="px-4 py-3 space-y-2" data-testid="mobile-nav-new-layout">
+            {navLayoutForRole(currentRole).map((group) => {
+              const open = !!openGroups[group.id];
+              return (
+                <div key={group.id} className={group.id === "more" ? "border-t border-border pt-2" : undefined}>
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => setOpenGroups((prev) => ({ ...prev, [group.id]: !prev[group.id] }))}
+                    className="w-full min-h-[40px] flex items-center justify-between px-1 text-[11px] uppercase tracking-widest font-semibold text-muted-foreground"
+                  >
+                    <span className="flex items-center gap-2">
+                      {group.step ? <span className="tabular-nums opacity-60">{group.step}</span> : null}
+                      {group.label}
+                      {group.id === "more" && !open ? <span className="normal-case tracking-normal opacity-60">({group.items.length})</span> : null}
+                    </span>
+                    <ChevronRight className={cn("h-4 w-4 transition-transform", open && "rotate-90")} />
+                  </button>
+                  {open && (
+                    <div className="space-y-0.5 pb-2">
+                      {group.items.map((item) => {
+                        const active = activeNavUrl(location.pathname) === item.url;
+                        return (
+                          <NavLink
+                            key={item.url}
+                            to={item.url}
+                            end={item.url === "/"}
+                            onClick={() => setSheetOpen(false)}
+                            className={cn(
+                              "flex items-center min-h-[44px] px-3 rounded-lg text-sm transition-colors",
+                              active ? "bg-primary/10 text-primary font-medium" : "text-foreground hover:bg-muted"
+                            )}
+                          >
+                            {item.title}
+                          </NavLink>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          ) : (
           <div className="px-4 py-3 space-y-5">
             {MORE_GROUPS.map((group) => ({
               ...group,
@@ -232,6 +303,7 @@ export function MobileNav() {
               </div>
             ))}
           </div>
+          )}
         </SheetContent>
       </Sheet>
     </>

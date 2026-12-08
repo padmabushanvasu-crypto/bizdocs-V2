@@ -277,3 +277,27 @@ describe("summary and markers", () => {
     expect(stepMarkLabel(store, "here")).toBe("12");
   });
 });
+
+describe("buildItemFlow — awaiting next process (Stage B3)", () => {
+  it("shows parts awaiting their next outside process as their own line, never in Store", () => {
+    const flow = buildItemFlow(input({ stockFree: 12, awaiting: 400 }));
+    expect(stepByLabel(flow, "Store").positions.map((p) => p.text)).toEqual(["12 NOS in Store"]);
+    expect(flow.other.map((p) => [p.source, p.mark, p.text])).toEqual([
+      ["awaiting", "waiting", "400 NOS awaiting the next outside process (not in Store)"],
+    ]);
+    // It is not placed on any route step: the item total does not say which.
+    expect(flow.steps.filter((s) => s.kind === "route").every((s) => s.positions.length === 0)).toBe(true);
+    expect(flow.summary).toBe("400 NOS awaiting the next outside process (not in Store).");
+  });
+
+  it("is left out when there is none, and when the figure is not given", () => {
+    expect(buildItemFlow(input({ awaiting: 0 })).other).toEqual([]);
+    expect(buildItemFlow(input()).other).toEqual([]);
+  });
+
+  it("is never added to Store, even when Store is negative", () => {
+    const flow = buildItemFlow(input({ stockFree: -715, awaiting: 400 }));
+    expect(stepByLabel(flow, "Store").positions.map((p) => p.qty)).toEqual([-715]);
+    expect(flow.other.map((p) => p.qty)).toEqual([400]);
+  });
+});
