@@ -26,6 +26,7 @@ Verified live:
 |---|---|
 | `stock_free` | Usable stock in the store. **The only bucket counted as closing stock.** |
 | `stock_in_process` | Out at a vendor via DC / job work |
+| `stock_awaiting_process` | **Awaiting next process (Dec 2026):** made but not finished — back in the factory, waiting for its next outside process. Not Store, not closing stock, never drawn by a work order. Ledger-owned (bucket `awaiting_process`). See §2 Stage B3 |
 | `stock_in_subassembly_wip` | Issued to a sub-assembly build |
 | `stock_in_fg_wip` | Issued to a finished-good build |
 | `stock_in_fg_ready` | Finished goods on the floor, awaiting invoice/dispatch |
@@ -46,7 +47,9 @@ Canonical transitions (verified against live ledger data):
 | Event | transaction_type | from_state → to_state |
 |---|---|---|
 | PO goods accepted + store-confirmed | `grn_receipt` | `incoming → free` |
-| Material sent to vendor (DC) | `dc_issue` | `free → in_process` |
+| Material sent to vendor (DC) | `dc_issue` | `free → in_process`, or `awaiting_process → in_process` for parts awaiting their next process (drawn first) |
+| Store confirm, GRN not Final, route still has an outside step | `dc_return` / `grn_receipt` | `in_process → awaiting_process` / `incoming → awaiting_process` |
+| Exception move (missed Final tick, last step in-house, correction) | `manual_adjustment` (`reference_type='awaiting_process_move'`) | `awaiting_process ↔ free` via `rpc_move_awaiting_process` |
 | Material returned from vendor (DC-return GRN, final, store-confirmed) | `dc_return` | `in_process → free` |
 | Components issued to sub-assembly build | `assembly_issue` | `free → subassembly_wip` |
 | Components issued to FG build | `assembly_issue` | `free → in_fg_wip` |
@@ -60,8 +63,8 @@ Canonical transitions (verified against live ledger data):
 | Consumables | `consumable_issue` / `consumable_return` | `free → consumed` / `consumed → free` |
 | RM Conversion: raw material used | `assembly_consumption` (`reference_type='rm_conversion'`) | `free → consumed` — the whole quantity used, once |
 | RM Conversion: offcut/scrap inside that draw | `scrap_write_off` | `consumed → scrap` (a label on the draw; FREE untouched) |
-| RM Conversion: each item produced | `assembly_output` | `null → free`, one row per output line |
-| RM Conversion reversed | `assembly_return` (+ `manual_adjustment` for the scrap label) | outputs out of `free`; inputs `consumed → free`; `scrap → consumed` |
+| RM Conversion: each item produced | `assembly_output` | `null → awaiting_process` when the item's route still has an outside step after step 1, else `null → free`; one row per output line |
+| RM Conversion reversed | `assembly_return` (+ `manual_adjustment` for the scrap label) | outputs out of the bucket they went into; inputs `consumed → free`; `scrap → consumed` |
 | Opening stock | `opening_stock` | `null → free` |
 | Corrections, merges, reconciliations | `manual_adjustment` | any → any, with explicit states |
 
@@ -110,7 +113,7 @@ The two-stage GRN plus store confirmation is the single most important sequencin
 Material on a GRN line at `awaiting_store` that the store has not posted sits in **no stock bucket**; it exists only on the line. Available qty = `_grn_line_held_available(line)` = accepted − store-confirmed − damaged − every live draw (DC, RM conversion, work order, job card allocations). Lines linked to a job card never take part (they post through `rpc_confirm_grn_store`).
 
 1. **Origin (Vasu, 2026-09-19):** raw material whose GRN QC leaves "Final GRN" unticked does not go into Store; the next document takes it off the GRN line. Built for DC issue (`dc_grn_allocations`), then RM Conversion (`rm_conversion_grn_allocations`), sub-assembly work orders (`awo_grn_allocations`, 2026-09-21) and job-card opening (`job_card_grn_allocations`, 2026-09-24).
-2. **"Final GRN" is not a finished flag.** QC also uses it for "last delivery against the PO", and in practice the store posts many non-final lines to Store (209 DC-return + 278 PO lines, 19 Sep–25 Nov). Never infer "finished" from `is_final_grn`.
+2. **"Final GRN" is not a finished flag.** QC also uses it for "last delivery against the PO", and in practice the store posts many non-final lines to Store (209 DC-return + 278 PO lines, 19 Sep–25 Nov). Never infer "finished" from `is_final_grn`. (Since 2026-12-07 a *non*-Final tick plus an unfinished route keeps a store-confirmed line out of Store — both signals must say "not finished"; see Stage B3. A Final tick alone still posts to Store, as before.)
 3. **Finished = route complete.** `_grn_line_route_position(line)` reads the item's `bom_processing_routes`: completed stage from the DC line's `stage_number` (else process-name match; a PO receipt = first stage); `finished` when no external stage remains; an item without a route is finished; a routed item whose stage cannot be told is **not** finished (fail safe).
 4. **Who may take GRN-held material:**
    - DC issue, RM Conversion, job-card opening — yes, finished or not: they send it on to its next process.
@@ -118,9 +121,22 @@ Material on a GRN line at `awaiting_store` that the store has not posted sits in
    - A WO draws only `qty − max(Store, 0)`: a negative Store balance is never filled from a GRN (2026-11-25, GRN-3051/3052).
 5. **Draw posting:** a draw of a DC-return line is `dc_return` `in_process → free` keyed `reference_type='grn_line'` (a `grn_receipt` `incoming → free` for a PO line), then the consuming document's normal posting. Draws must never post `from_state` NULL (fixed 2026-11-25 for WO and job-card draws).
 6. **Settlement:** a line closes when store-posted + damaged + drawn covers it (`_grn_line_settle`, triggers on all four allocation tables; `settled_by_draw_at` marks it; the GRN header closes when no line is open; a reversed draw reopens line and header). Logged in `grn_settle_log`.
-7. **What the store sees:** `v_grn_line_next_action.after_message` says what remains: "Not finished — still needs <process>. Send it on the next DC; not for assembly." for unfinished plain lines, or how much was already used and where. Posting a mid-route line to Store stays allowed (team practice); only assembly consumption is blocked.
+7. **What the store sees:** `v_grn_line_next_action.after_message` says what remains: "Not finished — still needs <process>. Send it on the next DC; not for assembly." for unfinished plain lines, or how much was already used and where. **Amended 2026-12-07:** the store may still confirm a mid-route line (it closes the GRN line), but a line on a GRN not marked Final whose route still has an outside step now posts to **Awaiting next process**, not Store (Stage B3).
 8. **One read for every screen:** `v_item_grn_held` (per item: held, held from vendor, finished, not finished, next processes, GRNs). The Stock Register shows it as **On GRN** (with "not finished"), and **At Vendor = `stock_in_process` − DC returns already on a GRN**, so a lot is never shown in two places. Closing stock stays `stock_free` only; stock value includes On GRN. The work-order material issue screen shows finished GRN stock (used if Store is short) and not-finished GRN stock (never used) under Available, and its over-issue warning uses the same rule as the database.
 9. **Correction applied 2026-11-26:** SA-WO-2627-669 (in progress) returned the 34 unfinished 230248 BR it had taken; the draws on GRN-3050/3051/3052 were released so the full lots go on to their next DC. SA-WO-2627-693/699/700 were complete, so Store for 230056 BR / 230092 W stays short by what they used — a physical question for the team, not a posting to invent.
+
+### Stage B3 — Awaiting next process (added 2026-12-07)
+
+**Why:** one item code covers a part at every stage of its route. Cut or part-processed parts (e.g. 230206 Fixed Contact straight after RM Conversion, before Milling/Folding/Drilling/Tinning) were landing in Store, sub-assembly took them as finished (over-issue is allowed), Store went negative and the DC for the next process was blocked. Decision (Vasu): Store holds finished parts only.
+
+1. **Bucket:** `awaiting_process` on the ledger; `items.stock_awaiting_process` is ledger-owned (`trg_stock_ledger_sync_awaiting_process`; direct writes are coerced and logged by `trg_items_stock_awaiting_ledger_owned`, source `items_trigger_awaiting`). Not closing stock.
+2. **In:** RM Conversion output when `_item_has_further_process(item)` (an active external route step after the first step) — `_rm_output_bucket`. Store confirm (`rpc_credit_partial_stock`, plain lines) when `_grn_line_store_bucket(line)` = not Final (line or header) **and** `_grn_line_route_position(line).finished` is false. Items with no route behave as before (Store). Transform / like-for-like receipts are unchanged (Store).
+3. **Out:** `rpc_issue_dc_plain_lines` draws Awaiting first, then GRN-held lots, then Store (user-chosen GRN sources first, then Awaiting). A DC edit after issue (`_dc_sync_plain_item`) draws an increase from Awaiting first; a reduction, cancel (`rpc_cancel_dc_plain_lines`) or delete (`rpc_delete_delivery_challan`) returns to Awaiting what the DC drew from there (`_dc_awaiting_net`), the rest to Store. Notes: the free leg keeps `DC issued: X`; the awaiting leg is `DC X — drawn from Awaiting next process` (or `DC issued: X — from Awaiting next process` when it is the only leg) so `block_duplicate_dc_issue` still sees one "DC issued" row.
+4. **Never:** sub-assembly / FG material issue, sales backflush and job-card opening read Store only; none of them touch Awaiting.
+5. **Exception path:** `rpc_move_awaiting_process(item, qty, 'to_store' | 'to_awaiting', reason)` — stock approvers only (`is_stock_count_approver`), reason required, fails loud; Store cannot go below zero through it. UI: Stock Register item panel.
+6. **GRN delete** (`softDeleteGRN`, return-to-vendor / duplicate) reverses each credit from the bucket it went into (`to_bucket`).
+7. **Known gaps:** a mid-route GRN marked Final still posts to Store (14 lines, 1 Nov–7 Dec); a routed item whose route is wrong or missing steps is classified by its route as recorded; Physical Count asserts Store only (the worklist shows Awaiting beside System Free so it is left out of the count).
+8. **Correction applied 2026-12-07:** 230206, the 5 Dec RM conversion output (400) moved Store → Awaiting (`reference_type='correction'`, ledger row `9d2abc25`) so DC-26-27/1468 (Milling) could issue. Store 230206 then −715 — a count of finished contacts is pending (see `supabase/migrations/LIVE_APPLIED_2026-12-07_awaiting_process.md`).
 
 ### Stage C — DC / Job Work (the out-and-back loop)
 
@@ -145,10 +161,10 @@ Both live in `assembly_work_orders`, discriminated by `awo_type`. The type decid
 
 Recorded **after the fact**: the shop converts physically, the office enters the actuals. No conversion factor and no output template — one purchase item (a tube, rod or sheet) may come out as one item or many, in any quantities.
 
-1. One conversion = one atomic posting via `rpc_post_rm_conversion`: inputs out (`free → consumed`, from Store or drawn off a GRN-held line), every output line in (`null → free`). Header in `rm_conversions`, inputs in `rm_conversion_inputs`, **every produced item in `rm_conversion_outputs`**. The header's `output_item_id` / `output_qty_base` mirror the *first* line only — never read them as the whole conversion.
+1. One conversion = one atomic posting via `rpc_post_rm_conversion`: inputs out (`free → consumed`, from Store or drawn off a GRN-held line), every output line in — `null → awaiting_process` when the item's route still has an outside step (Stage B3), else `null → free`. Header in `rm_conversions`, inputs in `rm_conversion_inputs`, **every produced item in `rm_conversion_outputs`**. The header's `output_item_id` / `output_qty_base` mirror the *first* line only — never read them as the whole conversion.
 2. Per output line the RPC requires a positive qty in the item's own base unit, and an item may appear on one line only. Raw-material value is shared across lines by quantity.
 3. **Scrap/offcut is part of the quantity used**, not on top of it: the full draw leaves Store once and the scrap portion is a `consumed → scrap` label. There is no "return" quantity — the RPC rejects one; enter only what was actually used.
-4. **Reversal** via `rpc_reverse_rm_conversion` is all-or-nothing: every output line comes back out of Store and every input goes back. If any output item is short (already issued or used), nothing is reversed.
+4. **Reversal** via `rpc_reverse_rm_conversion` is all-or-nothing: every output line comes back out of the bucket it went into (Store or Awaiting next process) and every input goes back. If any output item is short (already issued or used), nothing is reversed.
 5. Both RPCs are ledger-only for `stock_free` (no direct `items` writes), take item locks in one fixed order, restrict a logged-in caller to their own company, and are not executable anonymously. `rm_conversion_outputs` is read-only to the app.
 
 ### Stage E — Finished Goods, Invoice, Dispatch (the least-built stage)
@@ -229,7 +245,8 @@ Single-writer discipline is non-negotiable. Verified live:
 | Bucket columns on `items` | Ledger RPC stack | No direct writes |
 | GRN reject handling | `saveQualityStage` (single writer; the dormant duplicate was removed) | Do not reintroduce parallel writers |
 | Document numbers | `*_assign_number` BEFORE INSERT triggers | Never client-generated |
-| Stock movement RPCs | `rpc_confirm_material_issue`, `rpc_confirm_mir`, `rpc_return_or_scrap_wip`, `rpc_accept_awo_and_produce`, `rpc_record_grn`, `rpc_delete_awo`, `rpc_create_awo`, `rpc_post_rm_conversion`, `rpc_reverse_rm_conversion` | Client code orchestrates, never re-implements |
+| Stock movement RPCs | `rpc_confirm_material_issue`, `rpc_confirm_mir`, `rpc_return_or_scrap_wip`, `rpc_accept_awo_and_produce`, `rpc_record_grn`, `rpc_delete_awo`, `rpc_create_awo`, `rpc_post_rm_conversion`, `rpc_reverse_rm_conversion`, `rpc_move_awaiting_process` | Client code orchestrates, never re-implements |
+| `items.stock_awaiting_process` | Ledger triggers (`trg_stock_ledger_sync_awaiting_process`; writes coerced by `trg_items_stock_awaiting_ledger_owned`) | Read-only; never in closing stock |
 
 **Before touching any trigger-owned or single-writer value:** search every other function that writes it (`pg_get_functiondef(p.oid)` over `pg_proc`), then dry-run the most common end-to-end workflow — not just the reported case. This rule exists because RPC-vs-trigger double-writes have caused real race conditions here.
 

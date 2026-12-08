@@ -34,7 +34,7 @@ import { fetchItemTrackSourceByIds } from "@/lib/items-api";
 import { JobCardLinePicker } from "@/components/JobCardLinePicker";
 import { DcSourceLink } from "@/components/DcSourceLink";
 import { getCompanyId } from "@/lib/auth-helpers";
-import { fetchFreeStock } from "@/lib/stock-free-api";
+import { fetchDcSendableStock } from "@/lib/stock-free-api";
 import { UNITS } from "@/lib/constants";
 import { JobCardCreationDialog } from "@/components/JobCardCreationDialog";
 import { fetchProcessingRoute, fetchProcessingRouteAll, fetchJigsForDrawing, fetchStageVendors, fetchMouldItemsForDrawing, fetchItemIdByDrawingNumber, type ProcessingRoute, type JigMasterRecord, type MouldItem } from "@/lib/dc-intelligence-api";
@@ -1353,14 +1353,15 @@ export default function DeliveryChallanForm() {
                           updated[index].amount = Math.round(((updated[index].rate_basis === 'alternate' ? updated[index].quantity_2 : updated[index].quantity) || 0) * (selectedItem.sale_price || 0) * 100) / 100;
                           return updated;
                         });
-                        // Track item_id; availability for the over-issue warning comes
-                        // from v_stock_free (free/on-shelf), not the legacy bucket.
+                        // Track item_id; availability for the over-issue warning is
+                        // Store (v_stock_free) + Awaiting next process — both are what a
+                        // DC can send (the DB draws Awaiting first). Not the legacy bucket.
                         setItemIdByIndex(prev => { const m = new Map(prev); m.set(index, selectedItem.id); return m; });
                         setItemTrackSourceById(prev => { const m = new Map(prev); m.set(selectedItem.id, !!(selectedItem as any).track_source); return m; });
                         setLineItemStock(prev => { const m = new Map(prev); m.set(index, selectedItem.current_stock ?? 0); return m; });
-                        fetchFreeStock(selectedItem.id).then(free => {
-                          setLineItemStock(prev => { const m = new Map(prev); m.set(index, free); return m; });
-                        }).catch(() => {});
+                        fetchDcSendableStock(selectedItem.id).then(({ free, awaiting }) => {
+                          setLineItemStock(prev => { const m = new Map(prev); m.set(index, free + awaiting); return m; });
+                        }).catch((e) => console.error("[DC form] stock read failed:", e));
                         // Load BOM stages for this item
                         fetchBomStagesForItemDC(selectedItem.id).then(stages => {
                           setLineBomStages(prev => { const m = new Map(prev); m.set(index, stages); return m; });
@@ -2086,7 +2087,7 @@ export default function DeliveryChallanForm() {
                       <td colSpan={12} className="px-3 pb-2">
                         <p className="text-xs text-amber-700 flex items-center gap-1.5">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                          Available stock: {stock} {item.unit || "NOS"}. You are issuing {qty} {item.unit || "NOS"}. Stock will go negative after this DC is issued. Please verify before proceeding.
+                          Available to send: {stock} {item.unit || "NOS"} (Store + awaiting next process). You are issuing {qty} {item.unit || "NOS"}. Stock will go negative after this DC is issued. Please verify before proceeding.
                         </p>
                       </td>
                     </tr>

@@ -154,6 +154,7 @@ const STATE_LABELS: Record<string, string> = {
   free: "Free",
   wip: "WIP",
   in_process: "In Process",
+  awaiting_process: "Awaiting Next Process",
   incoming: "Incoming",
   consumed: "Consumed",
   dispatched: "Dispatched",

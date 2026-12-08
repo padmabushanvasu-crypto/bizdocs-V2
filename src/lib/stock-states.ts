@@ -15,6 +15,7 @@ export const STOCK_STATE = {
   INCOMING: 'incoming',                 // pre-acceptance — no bucket
   FREE: 'free',                         // -> stock_free (issuable)
   IN_PROCESS: 'in_process',             // -> stock_in_process (at vendor / job-work)
+  AWAITING_PROCESS: 'awaiting_process', // -> stock_awaiting_process (made, still needs an outside process; not Store)
   SUBASSEMBLY_WIP: 'subassembly_wip',   // -> stock_in_subassembly_wip
   FG_WIP: 'in_fg_wip',                  // -> stock_in_fg_wip
   FG_READY: 'in_fg_ready',              // -> stock_in_fg_ready
@@ -31,6 +32,7 @@ export const STATE_BUCKET: Record<StockState, string | null> = {
   incoming: null,
   free: 'stock_free',
   in_process: 'stock_in_process',
+  awaiting_process: 'stock_awaiting_process',
   subassembly_wip: 'stock_in_subassembly_wip',
   in_fg_wip: 'stock_in_fg_wip',
   in_fg_ready: 'stock_in_fg_ready',
