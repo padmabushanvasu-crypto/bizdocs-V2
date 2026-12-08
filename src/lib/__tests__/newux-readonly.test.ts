@@ -19,6 +19,7 @@ const FILES: { file: string; display: boolean }[] = [
   { file: "src/components/DcItemsWherePanel.tsx", display: true },
   { file: "src/lib/work-queue-api.ts", display: false },
   { file: "src/components/WorkQueueTable.tsx", display: true },
+  { file: "src/components/DcStockRefusal.tsx", display: true },
   { file: "src/lib/nav-layout.ts", display: true },
   { file: "src/pages/WorkQueue.tsx", display: true },
   { file: "src/pages/HomeRoute.tsx", display: true },

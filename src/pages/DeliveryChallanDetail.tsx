@@ -49,6 +49,7 @@ import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { SafePanel } from "@/components/SafePanel";
 import { DocumentFlowPanel } from "@/components/DocumentFlowPanel";
 import type { NextStep } from "@/components/DocumentFlowView";
+import { DcStockRefusal, refusedItemCode } from "@/components/DcStockRefusal";
 import { useCanEdit } from "@/hooks/useCanEdit";
 
 const DELETION_REASONS_DC_DETAIL = [
@@ -162,6 +163,9 @@ export default function DeliveryChallanDetail() {
   // "chosen GRN source no longer available" / "not enough in Store" error —
   // see issueMutation's onError below.
   const [sourceChangeLine, setSourceChangeLine] = useState<{ dcLineId: string; itemLabel: string; lineQty: number; unit: string | null } | null>(null);
+  // New layout only: the database's "Insufficient stock" message, kept so the
+  // page can show where that item's stock is under it. Shown only with ?newux=on.
+  const [stockRefusal, setStockRefusal] = useState<string | null>(null);
 
   const handleOpenJCDialog = () => {
     setJcDialogOpen(true);
@@ -476,11 +480,13 @@ export default function DeliveryChallanDetail() {
   const issueMutation = useMutation({
     mutationFn: () => issueDeliveryChallan(id!),
     onSuccess: () => {
+      setStockRefusal(null);
       queryClient.invalidateQueries({ queryKey: ["delivery-challan", id] });
       queryClient.invalidateQueries({ queryKey: ["delivery-challans"] });
       toast({ title: "DC Issued", description: "The DC has been issued." });
     },
     onError: async (err: any) => {
+      setStockRefusal(refusedItemCode(err?.message) ? err.message : null);
       // The eligibility pre-check in handleIssue should normally catch this
       // before the RPC ever runs — but if the server still raises it (a
       // stage's eligible_qty moved between the check and the call), show the
@@ -1113,6 +1119,18 @@ export default function DeliveryChallanDetail() {
           )}
         </div>
       </div>
+
+      {/* New layout only (?newux=on): where the stock is, under a refused issue. */}
+      {newUx && stockRefusal && (
+        <SafePanel name="stock refusal">
+          <DcStockRefusal
+            message={stockRefusal}
+            itemId={(dc.line_items ?? []).find((li: any) => li.item_code === refusedItemCode(stockRefusal) && li.item_id)?.item_id ?? null}
+            editHref={canEditDC ? `/delivery-challans/${id}/edit` : undefined}
+            onDismiss={() => setStockRefusal(null)}
+          />
+        </SafePanel>
+      )}
 
       {/* New layout only (?newux=on): read-only document flow. Off by default. */}
       {newUx && id && (

@@ -20,8 +20,8 @@ describe("Document flow panel on the PO, GRN and DC pages", () => {
       const src = read(file);
       expect(src.match(/<DocumentFlowPanel\b/g) ?? []).toHaveLength(1);
       expect(src.match(/useFeatureFlag\("newux"\)/g) ?? []).toHaveLength(1);
-      // newUx is used once: to guard the panel. Nothing else on the page depends on it.
-      expect(src.match(/\bnewUx\b/g) ?? []).toHaveLength(2);
+      // newUx only guards the new blocks. Nothing else on the page depends on it.
+      expect(src.match(/\bnewUx\b/g) ?? []).toHaveLength(type === "dc" ? 3 : 2);
       const block = new RegExp(
         String.raw`\{newUx && id && \(\s*<div className="no-print print:hidden">\s*<SafePanel name="document flow">\s*<DocumentFlowPanel type="${type}" id=\{id\} status=\{[^}]+\} docNumber=\{[\w.]+\} nextStep=\{\w+NextStep\} refreshKey=\{\w+LoadedAt\} />\s*</SafePanel>\s*</div>\s*\)\}`
       );
@@ -71,5 +71,16 @@ describe("Next step on the PO, GRN and DC pages", () => {
     const src = read("src/pages/GRNDetail.tsx");
     expect(src).toContain('id="grn-stage-1"');
     expect(src).toContain('id="grn-stage-2"');
+  });
+});
+
+describe("Refusal box on the DC page", () => {
+  it("is guarded by the switch, inside SafePanel, and the issue handler only records the message", () => {
+    const src = read("src/pages/DeliveryChallanDetail.tsx");
+    expect(/\{newUx && stockRefusal && \(\s*<SafePanel name="stock refusal">\s*<DcStockRefusal/.test(src)).toBe(true);
+    const onError = src.slice(src.indexOf("onError: async (err: any) => {", src.indexOf("const issueMutation")));
+    expect(onError.split("\n")[1].trim()).toBe("setStockRefusal(refusedItemCode(err?.message) ? err.message : null);");
+    // The existing toast is still shown for every refusal.
+    expect(onError).toContain('toast({ title: "Error", description: err.message, variant: "destructive" });');
   });
 });
