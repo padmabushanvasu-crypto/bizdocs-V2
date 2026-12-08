@@ -596,14 +596,15 @@ export default function DeliveryChallanDetail() {
   const isDeleted = dc.status === "deleted";
   // New layout only: the Document flow panel's Next step. Each branch is the
   // same action, under the same condition, as a button this page already shows.
+  const dcApprovedAt = (dc as { approved_at?: string | null }).approved_at;
   const dcNextStep: NextStep | null =
     isApprover && dc.status === "pending_approval"
       ? { label: "Approve DC", onClick: () => approveMutation.mutate(), disabled: approveMutation.isPending }
       : dc.status === "pending_approval"
       ? { label: "Approval", waitingFor: "an approver" }
-      : isInwardTeam && dc.status === "draft" && (dc as any).approved_at
+      : isInwardTeam && dc.status === "draft" && dcApprovedAt
       ? { label: "Issue DC", onClick: handleIssue, disabled: issueMutation.isPending }
-      : dc.status === "draft" && (dc as any).approved_at
+      : dc.status === "draft" && dcApprovedAt
       ? { label: "Issue DC", waitingFor: "the inward team" }
       : isReturnable && ["issued", "partially_returned"].includes(dc.status) && !isDeleted
       ? { label: "Record return", onClick: () => createGrnMutation.mutate(), disabled: createGrnMutation.isPending }
@@ -1125,7 +1126,7 @@ export default function DeliveryChallanDetail() {
         <SafePanel name="stock refusal">
           <DcStockRefusal
             message={stockRefusal}
-            itemId={(dc.line_items ?? []).find((li: any) => li.item_code === refusedItemCode(stockRefusal) && li.item_id)?.item_id ?? null}
+            itemId={(dc.line_items ?? []).find((li) => li.item_code === refusedItemCode(stockRefusal) && li.item_id)?.item_id ?? null}
             editHref={canEditDC ? `/delivery-challans/${id}/edit` : undefined}
             onDismiss={() => setStockRefusal(null)}
           />

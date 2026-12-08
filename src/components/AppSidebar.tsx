@@ -1094,7 +1094,7 @@ export function AppSidebar() {
   const oldItemByUrl = new Map<string, NavItem>(
     Object.values(GROUP_ITEMS_MAP).flat().map((item) => [item.url, item])
   );
-  const NEW_GROUP_ICONS: Record<string, React.ComponentType<any>> = {
+  const NEW_GROUP_ICONS: Record<string, typeof Inbox> = {
     home: Inbox,
     purchase: ShoppingCart,
     grn: PackageCheck,
