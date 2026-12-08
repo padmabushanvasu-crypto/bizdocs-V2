@@ -40,6 +40,8 @@ import {
   Recycle,
   ShieldCheck,
   Waypoints,
+  Inbox,
+  MoreHorizontal,
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -54,6 +56,8 @@ import { fetchAwaitingStoreCount } from "@/lib/grn-api";
 import { fetchDispatchStats } from "@/lib/dispatch-api";
 import { supabase } from "@/integrations/supabase/client";
 import { getCompanyId } from "@/lib/auth-helpers";
+import { useFeatureFlag } from "@/hooks/useFeatureFlag";
+import { activeNavGroup, activeNavUrl, loadNavOpenState, navLayoutForRole, saveNavOpenState } from "@/lib/nav-layout";
 import {
   SidebarGroup,
   SidebarGroupContent,
@@ -86,6 +90,8 @@ const TOOLTIP_TEXT: Record<string, string> = {
   "Dispatch Records": "Permanent log of every shipment made — DR number, customer, serial numbers, driver details.",
   "Dashboard":
     "Your daily overview — alerts, production status, financial snapshot and quick actions.",
+  "Work queue":
+    "What is waiting for you, by kind of work. Each row opens the page where the work is done.",
   "WIP Register":
     "Live view of everything currently in progress — components at vendors and production runs being built.",
   "Job Cards":
@@ -315,20 +321,39 @@ function NavGroup({
   isActiveFn,
   open,
   onToggle,
+  step,
+  separated,
 }: {
   label: string;
   items: NavItem[];
   isActiveFn: (path: string) => boolean;
   open: boolean;
   onToggle: () => void;
+  /** New layout only: the group's step in the material flow. */
+  step?: string;
+  /** New layout only: a line above the group (More modules). */
+  separated?: boolean;
 }) {
   return (
-    <SidebarGroup>
+    <SidebarGroup className={separated ? "border-t border-white/10 mt-2 pt-2" : undefined}>
       <SidebarGroupLabel
         className="text-white/40 text-[10px] font-semibold tracking-widest uppercase cursor-pointer flex items-center justify-between hover:text-white/70 transition-colors select-none"
         onClick={onToggle}
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onToggle();
+          }
+        }}
       >
-        {label}
+        <span className="flex items-center gap-2">
+          {step ? <span className="text-white/30 tabular-nums">{step}</span> : null}
+          {label}
+          {separated && !open ? <span className="text-white/30 normal-case tracking-normal">({items.length})</span> : null}
+        </span>
         {open ? (
           <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
         ) : (
@@ -383,6 +408,10 @@ export function AppSidebar() {
     items.filter(item => !item.allowedRoles || item.allowedRoles.includes(currentRole));
 
   const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>(loadGroupState);
+  // New layout (?newux=on): the menu in flow order, from nav-layout.ts. The
+  // old menu below is untouched and stays the default.
+  const newUx = useFeatureFlag("newux");
+  const [newGroupOpen, setNewGroupOpen] = useState<Record<string, boolean>>(loadNavOpenState);
   const [railMode, setRailMode] = useState<boolean>(() => {
     try { return localStorage.getItem(RAIL_MODE_KEY) === "rail"; } catch { return false; }
   });
@@ -431,6 +460,17 @@ export function AppSidebar() {
       setGroupOpen((prev) => ({ ...prev, [activeGroup]: true }));
     }
   }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // New layout: open the group holding the current page, and remember the state.
+  useEffect(() => {
+    if (!newUx) return;
+    const g = activeNavGroup(location.pathname);
+    if (g && !newGroupOpen[g]) setNewGroupOpen((prev) => ({ ...prev, [g]: true }));
+  }, [location.pathname, newUx]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (newUx) saveNavOpenState(newGroupOpen);
+  }, [newGroupOpen, newUx]);
 
   // Persist group state to localStorage
   useEffect(() => {
@@ -1050,6 +1090,43 @@ export function AppSidebar() {
     "MASTERS & SETUP":       mastersNav,
   };
 
+  // New layout: the same items (icon, badge, roles) arranged by nav-layout.ts.
+  const oldItemByUrl = new Map<string, NavItem>(
+    Object.values(GROUP_ITEMS_MAP).flat().map((item) => [item.url, item])
+  );
+  const NEW_GROUP_ICONS: Record<string, React.ComponentType<any>> = {
+    home: Inbox,
+    purchase: ShoppingCart,
+    grn: PackageCheck,
+    stores: Package,
+    production: Layers,
+    jobwork: Truck,
+    dispatch: Send,
+    check: ShieldCheck,
+    setup: Settings,
+    more: MoreHorizontal,
+  };
+  const newGroups = navLayoutForRole(currentRole).map((g) => ({
+    ...g,
+    navItems: g.items.map((i): NavItem => {
+      const old = oldItemByUrl.get(i.url);
+      return {
+        title: i.title,
+        url: i.url,
+        icon: i.url === "/" ? Inbox : old?.icon ?? FileText,
+        badge: old?.badge,
+        badgeColor: old?.badgeColor,
+        allowedRoles: i.allowedRoles,
+      };
+    }),
+  }));
+  const isActiveNew = (url: string) => activeNavUrl(location.pathname) === url;
+  const toggleNewGroup = (id: string) => setNewGroupOpen((prev) => ({ ...prev, [id]: !prev[id] }));
+  const flyoutTitle = newUx ? newGroups.find((g) => g.id === hoveredGroup)?.label ?? "" : hoveredGroup;
+  const flyoutItems = newUx
+    ? newGroups.find((g) => g.id === hoveredGroup)?.navItems ?? []
+    : filterByRole(GROUP_ITEMS_MAP[hoveredGroup ?? ""] ?? []);
+
   // URLs the current role is allowed to navigate to (derived from filtered nav arrays)
   const allowedUrls = new Set<string>(
     [
@@ -1065,9 +1142,12 @@ export function AppSidebar() {
   );
 
   // Search filtering
+  const searchItems = newUx
+    ? ALL_SEARCH_ITEMS.map((item) => (item.url === "/" ? { ...item, title: "Work queue" } : item))
+    : ALL_SEARCH_ITEMS;
   const searchResults =
     searchQuery.trim().length > 0
-      ? ALL_SEARCH_ITEMS.filter(
+      ? searchItems.filter(
           (item) =>
             allowedUrls.has(item.url) &&
             item.title.toLowerCase().includes(searchQuery.toLowerCase())
@@ -1218,9 +1298,9 @@ export function AppSidebar() {
                 gap: 2,
               }}
             >
-              {ALL_GROUP_NAMES.filter(canSeeGroup).map((groupName) => {
-                const GroupIcon = GROUP_ICONS[groupName] ?? LayoutDashboard;
-                const active = isGroupActive(groupName);
+              {(newUx ? newGroups.map((g) => g.id) : ALL_GROUP_NAMES.filter(canSeeGroup)).map((groupName) => {
+                const GroupIcon = (newUx ? NEW_GROUP_ICONS[groupName] : GROUP_ICONS[groupName]) ?? LayoutDashboard;
+                const active = newUx ? activeNavGroup(location.pathname) === groupName : isGroupActive(groupName);
                 const hovered = hoveredGroup === groupName;
                 return (
                   <div
@@ -1243,7 +1323,7 @@ export function AppSidebar() {
                     }}
                     onMouseEnter={(e) => handleGroupEnter(groupName, e)}
                     onMouseLeave={handleGroupLeave}
-                    title={groupName}
+                    title={newUx ? newGroups.find((g) => g.id === groupName)?.label : groupName}
                   >
                     <GroupIcon style={{ width: 18, height: 18 }} />
                   </div>
@@ -1252,6 +1332,22 @@ export function AppSidebar() {
             </div>
           ) : (
             /* Full mode: collapsible nav groups */
+            newUx ? (
+            <div data-testid="nav-new-layout">
+              {newGroups.map((g) => (
+                <NavGroup
+                  key={g.id}
+                  label={g.label}
+                  step={g.step}
+                  separated={g.id === "more"}
+                  items={g.navItems}
+                  isActiveFn={isActiveNew}
+                  open={!!newGroupOpen[g.id]}
+                  onToggle={() => toggleNewGroup(g.id)}
+                />
+              ))}
+            </div>
+            ) : (
             <div>
               {canSeeGroup("DASHBOARD") && (
                 <NavGroup
@@ -1326,6 +1422,7 @@ export function AppSidebar() {
                 />
               )}
             </div>
+            )
           )}
         </div>
 
@@ -1397,10 +1494,10 @@ export function AppSidebar() {
                 borderBottom: "1px solid rgba(100,116,139,0.3)",
               }}
             >
-              {hoveredGroup}
+              {flyoutTitle}
             </p>
             <div style={{ padding: "4px 0" }}>
-              {filterByRole(GROUP_ITEMS_MAP[hoveredGroup] ?? []).map((item) => (
+              {flyoutItems.map((item) => (
                 <NavLink
                   key={item.url}
                   to={item.url}
