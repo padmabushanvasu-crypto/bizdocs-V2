@@ -26,7 +26,7 @@ export const TONE_MEANING: Record<StatusTone, string> = {
   problem: "needs attention",
 };
 
-export type StatusKind = "grn" | "dc" | "po";
+export type StatusKind = "grn" | "dc" | "po" | "wo";
 
 const TONES: Record<StatusKind, Record<string, StatusTone>> = {
   // grns.grn_stage
@@ -64,6 +64,14 @@ const TONES: Record<StatusKind, Record<string, StatusTone>> = {
     completed: "done",
     cancelled: "draft",
     deleted: "draft",
+  },
+  // assembly_work_orders.status
+  wo: {
+    draft: "draft",
+    pending_materials: "waiting",
+    in_progress: "moving",
+    complete: "done",
+    cancelled: "draft",
   },
 };
 
