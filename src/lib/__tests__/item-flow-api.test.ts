@@ -23,7 +23,7 @@ const DATA: Record<string, unknown[]> = {
     { id: "r2", item_id: "item-1", stage_number: 2, process_name: "Turning - CNC", stage_type: "external" },
     { id: "r3", item_id: "item-1", stage_number: 3, process_name: "DRILLING", stage_type: "external" },
   ],
-  items: [{ id: "item-1", unit: "NOS" }],
+  items: [{ id: "item-1", unit: "NOS", stock_awaiting_process: 30 }],
   delivery_challans: [
     { id: "dc-1", dc_number: "DC-1", party_name: "Vendor A", return_due_date: "2026-12-10", status: "issued" },
   ],
@@ -62,6 +62,8 @@ describe("fetchItemFlows", () => {
     expect(flow.steps[2].positions).toHaveLength(0);
     expect(flow.steps[3].positions.map((p) => [p.source, p.qty])).toEqual([["grn", 25], ["store", 12]]);
     expect(flow.summary).toContain("Next after return: DRILLING.");
+    // Awaiting next process is read from the item and shown on its own, never in Store.
+    expect(flow.other.map((p) => [p.source, p.qty])).toEqual([["awaiting", 30]]);
   });
 
   it("reads only — no insert, update, delete, upsert or RPC", async () => {

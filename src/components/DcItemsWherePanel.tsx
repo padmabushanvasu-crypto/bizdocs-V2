@@ -15,7 +15,7 @@ import { ItemFlowPanel } from "@/components/ItemFlowPanel";
 /** At most this many items are read, so a long DC cannot fire dozens of reads. */
 export const WHERE_MAX_ITEMS = 8;
 
-const ORDER: Record<FlowPosition["source"], number> = { store: 0, grn: 1, dc: 2, on_order: 3 };
+const ORDER: Record<FlowPosition["source"], number> = { store: 0, awaiting: 1, grn: 2, dc: 3, on_order: 4 };
 
 /** Every place the item's material is, Store first. Shown as given; nothing is added up. */
 export function positionsOf(flow: ItemFlow): FlowPosition[] {

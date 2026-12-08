@@ -30,7 +30,7 @@ export interface ItemFlowResult {
 }
 
 interface RouteRow { id: string; item_id: string; stage_number: number; process_name: string | null; stage_type: string | null }
-interface UnitRow { id: string; unit: string | null }
+interface UnitRow { id: string; unit: string | null; stock_awaiting_process: number | string | null }
 interface DcRow { id: string; dc_number: string | null; party_name: string | null; return_due_date: string | null; status: string }
 interface DcLineRow {
   id: string; dc_id: string; item_id: string | null; stage_number: number | null;
@@ -66,18 +66,19 @@ async function fetchRoutes(companyId: string, itemIds: string[]): Promise<Map<st
   return map;
 }
 
-async function fetchItemUnits(companyId: string, itemIds: string[]): Promise<Map<string, string>> {
-  const map = new Map<string, string>();
+/** Each item's own unit and its Awaiting next process figure (ledger-owned, read as recorded). */
+async function fetchItemFacts(companyId: string, itemIds: string[]): Promise<Map<string, { unit: string; awaiting: number }>> {
+  const map = new Map<string, { unit: string; awaiting: number }>();
   for (const ids of chunk(itemIds, ID_CHUNK)) {
     const rows = await fetchAllPages<UnitRow>("item units", () =>
       db
         .from("items")
-        .select("id, unit")
+        .select("id, unit, stock_awaiting_process")
         .eq("company_id", companyId)
         .in("id", ids)
         .order("id", { ascending: true })
     );
-    for (const r of rows) map.set(r.id, r.unit ?? "");
+    for (const r of rows) map.set(r.id, { unit: r.unit ?? "", awaiting: Number(r.stock_awaiting_process ?? 0) });
   }
   return map;
 }
@@ -162,9 +163,9 @@ export async function fetchItemFlows(rows: ItemFlowAlertRow[]): Promise<ItemFlow
   const companyId = await getCompanyId();
   if (!companyId) throw new Error("Item flow: no company for this login.");
 
-  const [routes, units, dcLines, grnHeld] = await Promise.all([
+  const [routes, facts, dcLines, grnHeld] = await Promise.all([
     fetchRoutes(companyId, itemIds),
-    fetchItemUnits(companyId, itemIds),
+    fetchItemFacts(companyId, itemIds),
     fetchOpenDcLines(companyId, new Set(itemIds)),
     fetchItemGrnHeldMap(itemIds),
   ]);
@@ -175,8 +176,9 @@ export async function fetchItemFlows(rows: ItemFlowAlertRow[]): Promise<ItemFlow
       row.id,
       buildItemFlow({
         itemType: row.item_type,
-        unit: units.get(row.id) ?? null,
+        unit: facts.get(row.id)?.unit ?? null,
         stockFree: Number(row.current_stock ?? 0),
+        awaiting: facts.get(row.id)?.awaiting ?? 0,
         onOrderQty: Number(row.on_order_qty ?? 0),
         poNumbers: row.po_numbers ?? "",
         route: routes.get(row.id) ?? [],
@@ -205,6 +207,7 @@ export interface SingleItemFlow {
 interface ItemRow {
   id: string; item_code: string | null; description: string | null;
   item_type: string | null; unit: string | null; stock_free: number | string | null;
+  stock_awaiting_process: number | string | null;
 }
 interface AlertRow { id: string; on_order_qty: number | string | null }
 
@@ -224,7 +227,7 @@ export async function fetchItemFlowForItem(itemId: string): Promise<SingleItemFl
   const items = await fetchAllPages<ItemRow>("the item", () =>
     db
       .from("items")
-      .select("id, item_code, description, item_type, unit, stock_free")
+      .select("id, item_code, description, item_type, unit, stock_free, stock_awaiting_process")
       .eq("company_id", companyId)
       .eq("id", itemId)
       .order("id", { ascending: true })
@@ -250,6 +253,7 @@ export async function fetchItemFlowForItem(itemId: string): Promise<SingleItemFl
     itemType: row.item_type ?? "",
     unit: row.unit ?? null,
     stockFree: Number(row.stock_free ?? 0),
+    awaiting: Number(row.stock_awaiting_process ?? 0),
     onOrderQty: Number(alerts[0]?.on_order_qty ?? 0),
     poNumbers: "",
     route: routes.get(itemId) ?? [],
