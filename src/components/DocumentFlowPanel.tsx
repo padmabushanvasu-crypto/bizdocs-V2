@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
 import { getRoleAccess, type AppRole } from "@/lib/role-access";
 import { fetchDocLinks, fetchDocStockEntries, type DocFlowType } from "@/lib/document-flow-api";
-import { DocumentFlowView } from "@/components/DocumentFlowView";
+import { DocumentFlowView, type NextStep } from "@/components/DocumentFlowView";
 
 // Loads the Document flow panel for one PO / GRN / DC page. Two reads, each
 // reported on its own if it fails. Read-only: no mutation, no cache of the
@@ -15,12 +15,15 @@ interface Props {
   type: DocFlowType;
   id: string;
   status: string | null;
+  docNumber?: string;
+  /** The page's own next action, or what it is waiting for. See DocumentFlowView. */
+  nextStep?: NextStep | null;
   refreshKey?: number | string;
 }
 
 const text = (e: unknown) => (e ? (e instanceof Error ? e.message : String(e)) : null);
 
-export function DocumentFlowPanel({ type, id, status, refreshKey = 0 }: Props) {
+export function DocumentFlowPanel({ type, id, status, docNumber, nextStep, refreshKey = 0 }: Props) {
   const { role } = useAuth();
 
   const links = useQuery({
@@ -48,6 +51,8 @@ export function DocumentFlowPanel({ type, id, status, refreshKey = 0 }: Props) {
     <DocumentFlowView
       type={type}
       status={status}
+      docNumber={docNumber}
+      nextStep={nextStep}
       links={{ data: links.data, loading: links.isLoading, error: text(links.error) }}
       entries={{ data: entries.data, loading: entries.isLoading, error: text(entries.error) }}
       traceHref={canTrace ? `/trace?type=${type}&id=${id}` : undefined}

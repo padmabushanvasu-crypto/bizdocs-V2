@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, within, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { DocumentFlowView, USUAL_PATH } from "@/components/DocumentFlowView";
 import type { DocLinks, DocStockEntry } from "@/lib/document-flow-api";
@@ -55,7 +55,7 @@ describe("DocumentFlowView", () => {
   it("DC: marks only the recorded status on the usual path", () => {
     draw(<DocumentFlowView type="dc" status="partially_returned" links={ok(NONE)} entries={ok([])} />);
     const steps = within(screen.getByRole("list", { name: "Where this DC is" })).getAllByRole("listitem");
-    expect(steps.map((s) => s.textContent)).toEqual(["Draft", "Issued", "Partially returned", "Fully returned"]);
+    expect(steps.map((s) => s.textContent)).toEqual(["Draft", "Pending approval", "Issued", "Partially returned", "Fully returned"]);
     expect(steps.filter((s) => s.getAttribute("aria-current") === "step").map((s) => s.textContent)).toEqual(["Partially returned"]);
     expect(screen.getByText("No stock entry has been posted against this DC.")).toBeInTheDocument();
     expect(screen.getByText("Nothing recorded after this DC yet.")).toBeInTheDocument();
@@ -64,26 +64,53 @@ describe("DocumentFlowView", () => {
   it("a status off the usual path is shown as it is, with no strip", () => {
     draw(<DocumentFlowView type="dc" status="closed_unprocessed" links={ok(NONE)} entries={ok([])} />);
     expect(screen.queryByRole("list", { name: "Where this DC is" })).toBeNull();
-    expect(screen.getByText("Closed unprocessed")).toBeInTheDocument();
-    expect(screen.getByText("This status is not a step on the usual path.")).toBeInTheDocument();
+    const note = screen.getByText("This status is not a step on the usual path.").parentElement!;
+    expect(within(note).getByText("Closed unprocessed")).toBeInTheDocument();
   });
 
   it("DC with material still out says how it comes back", () => {
     const links: DocLinks = { ...NONE, open: [{ key: "o", kind: "pending", title: "Still out at Vendor A", subtitle: "", details: ["ITEM-1: 10 NOS · due back 10-Dec-2026"] }] };
     draw(<DocumentFlowView type="dc" status="issued" links={ok(links)} entries={ok([])} />);
     expect(screen.getByText("Still out at Vendor A")).toBeInTheDocument();
-    expect(screen.getByText("When the material comes back, receive it on a GRN against this DC.")).toBeInTheDocument();
+    expect(screen.getByText("When the material comes back, record the return against this DC.")).toBeInTheDocument();
   });
 
-  it("PO: says it moves no stock, and points at Record Receipt only when the page offers it", () => {
-    const { unmount } = draw(<DocumentFlowView type="po" status="issued" links={ok(NONE)} entries={ok([])} />);
+  it("PO: says it moves no stock", () => {
+    draw(<DocumentFlowView type="po" status="issued" links={ok(NONE)} entries={ok([])} />);
     expect(screen.getByText("A purchase order does not move stock. Stock moves when its GRN is posted.")).toBeInTheDocument();
-    expect(screen.getByText(/use Record Receipt on this page/)).toBeInTheDocument();
     expect(screen.getByText("No GRN has been made against this PO yet.")).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
-    unmount();
-    draw(<DocumentFlowView type="po" status="fully_received" links={ok(NONE)} entries={ok([])} />);
-    expect(screen.queryByText(/use Record Receipt on this page/)).toBeNull();
+  });
+
+  it("shows Before, this document and After in one row", () => {
+    draw(<DocumentFlowView type="grn" status="awaiting_store" docNumber="GRN-1" links={ok(LINKS)} entries={ok([])} />);
+    const row = screen.getByLabelText("Linked documents");
+    expect(within(row).getByText("Before")).toBeInTheDocument();
+    expect(within(row).getByText("After")).toBeInTheDocument();
+    const me = within(row).getByLabelText("This document");
+    expect(me.textContent).toContain("This GRN");
+    expect(me.textContent).toContain("GRN-1");
+    expect(me.textContent).toContain("Awaiting store");
+  });
+
+  it("Next step calls the page's own action, and only that", () => {
+    const onClick = vi.fn();
+    draw(<DocumentFlowView type="po" status="issued" nextStep={{ label: "Record receipt", onClick }} links={ok(NONE)} entries={ok([])} />);
+    const btn = screen.getByRole("button", { name: /Next step: Record receipt/ });
+    fireEvent.click(btn);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("Next step is disabled while the page's action is running", () => {
+    draw(<DocumentFlowView type="dc" status="issued" nextStep={{ label: "Record return", onClick: vi.fn(), disabled: true }} links={ok(NONE)} entries={ok([])} />);
+    expect(screen.getByRole("button", { name: /Next step: Record return/ })).toBeDisabled();
+  });
+
+  it("when this login has nothing to do, Next step says what it is waiting for, with no button", () => {
+    draw(<DocumentFlowView type="po" status="pending_approval" nextStep={{ label: "Approval", waitingFor: "finance" }} links={ok(NONE)} entries={ok([])} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByText(/waiting for finance/)).toBeInTheDocument();
   });
 
   it("every status the PO page can record receipts for is on the usual path", () => {
