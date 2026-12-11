@@ -29,6 +29,10 @@ export interface AlertFlowRow {
   po_numbers: string;
   /** How the item is sourced (items.procurement_category), route order. Optional: absent = not set. */
   procurement_category?: ProcurementCode[];
+  /** Qty on POs still in draft / awaiting approval (stock_alerts view). */
+  po_awaiting_approval_qty?: number;
+  /** Qty still out on open DCs (stock_alerts view). */
+  at_vendor_qty?: number;
 }
 
 interface Props<T extends AlertFlowRow> {
@@ -78,6 +82,8 @@ function Numbers({ row, unit }: { row: AlertFlowRow; unit: string }) {
     ["Short by", `${qty(row.shortage)}${u}`],
     ["Suggested reorder", `${qty(row.suggested_reorder_qty)}${u}`],
     ["On order", row.on_order_qty > 0 ? `${qty(row.on_order_qty)}${u}` : "—"],
+    ["PO awaiting approval", (row.po_awaiting_approval_qty ?? 0) > 0 ? `${qty(row.po_awaiting_approval_qty ?? 0)}${u}` : "—"],
+    ["At vendor (open DCs)", (row.at_vendor_qty ?? 0) > 0 ? `${qty(row.at_vendor_qty ?? 0)}${u}` : "—"],
     ["PO No.", row.po_numbers || "—"],
     ["Category", (row.procurement_category ?? []).map((c) => PROCUREMENT_INFO[c].label).join(" + ") || "Not set"],
   ];
