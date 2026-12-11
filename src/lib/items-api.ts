@@ -508,12 +508,14 @@ export async function fetchStockStatus() {
 
   // Compute stock_status and effective_min_stock client-side (same logic as the view)
   const rows = itemRows.map((item: any) => {
-    // Use || not ?? so that a stored value of 0 is treated as "not set"
-    // and falls through to min_stock (??  would short-circuit on 0)
-    const effectiveMin = item.min_stock_override || item.min_stock || 0;
+    // One reorder rule across the app (Dec 2026): below min_stock — the value
+    // the item form edits — exactly as the stock_alerts view and Reorder
+    // Alerts. min_stock_override is no longer editable anywhere, so it no
+    // longer counts.
+    const effectiveMin = item.min_stock || 0;
     let stock_status: "green" | "amber" | "red" = "green";
     if (item.current_stock <= 0) stock_status = "red";
-    else if (effectiveMin > 0 && item.current_stock <= effectiveMin) stock_status = "amber";
+    else if (effectiveMin > 0 && item.current_stock < effectiveMin) stock_status = "amber";
     // Per-bucket stock value (qty × standard_cost) — physical buckets only.
     const cost = Number(item.standard_cost ?? 0);
     const held = grnHeldMap.get(item.id);

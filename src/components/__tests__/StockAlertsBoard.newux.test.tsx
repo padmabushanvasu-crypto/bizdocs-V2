@@ -203,6 +203,7 @@ describe("StockAlertsBoard — new layout", () => {
     expect(screen.getByText("Suggested reorder")).toBeInTheDocument();
   });
 
+  // Dec 2026: Raise PO pre-fills the "Suggested reorder" figure (up to aimed qty), not the bare shortage.
   it("Raise PO is the board's own action and carries the same details as the table", async () => {
     localStorage.setItem("bizdocs_flag_newux", "on");
     renderBoard();
@@ -210,7 +211,7 @@ describe("StockAlertsBoard — new layout", () => {
     fireEvent.click(within(row1).getByRole("button", { name: "Raise PO" }));
     const where = await screen.findByTestId("where");
     expect(where.textContent).toBe(
-      '/purchase-orders/new|{"prefill_items":[{"item_id":"item-1","description":"TEST PIVOT","qty":38,"unit":"NOS"}]}'
+      '/purchase-orders/new|{"prefill_items":[{"item_id":"item-1","description":"TEST PIVOT","qty":68,"unit":"NOS"}]}'
     );
   });
 

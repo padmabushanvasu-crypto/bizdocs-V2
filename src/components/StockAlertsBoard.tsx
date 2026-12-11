@@ -78,6 +78,19 @@ interface StockAlertBoardRow {
   // items.procurement_category (Dec 2026) — how the item is sourced, route
   // order. Display and filter only; [] when not set.
   procurement_category: ProcurementCode[];
+  // From the stock_alerts view (Dec 2026); 0 when the view predates them.
+  at_vendor_qty: number;
+  po_awaiting_approval_qty: number;
+  /** Item's own unit (view column); "" when unknown. */
+  unit: string;
+}
+
+/** stock_alerts.action_status → the board's actionedWith; undefined when the view has no such column. */
+function actionFromView(status: unknown): "PO" | "WO" | null | undefined {
+  if (status === "po_raised") return "PO";
+  if (status === "in_production") return "WO";
+  if (status === "needs_action") return null;
+  return undefined;
 }
 
 interface WoFormState {
@@ -212,7 +225,7 @@ async function fetchStockAlertBoard(companyId: string): Promise<{ rows: StockAle
     .from("purchase_orders")
     .select("id, po_number")
     .eq("company_id", companyId)
-    .in("status", ["draft", "approved", "issued", "partially_received", "received_pending_store"]);
+    .in("status", ["draft", "pending_approval", "approved", "issued", "partially_received", "received_pending_store"]);
 
   const openPOIds = (openPOs ?? []).map((p: any) => p.id);
   const poNumberById = new Map<string, string>();
@@ -252,23 +265,9 @@ async function fetchStockAlertBoard(companyId: string): Promise<{ rows: StockAle
       .filter((l: any) => l.item_id && itemIds.includes(l.item_id))
       .forEach((l: any) => { itemsWithPO.add(l.item_id); addPoNumber(l.item_id, l.po_id); addPoQty(l.item_id, l); });
 
-    // Pass 2: description ILIKE fallback for items not yet matched by item_id
-    const unmatchedIds = itemIds.filter((id) => !itemsWithPO.has(id));
-    if (unmatchedIds.length > 0) {
-      validLines
-        .filter((l: any) => l.description)
-        .forEach((l: any) => {
-          const desc = (l.description as string).toLowerCase();
-          unmatchedIds.forEach((id) => {
-            const code = (itemCodeMap[id] ?? "").toLowerCase();
-            if (code && desc.includes(code)) {
-              itemsWithPO.add(id);
-              addPoNumber(id, l.po_id);
-              addPoQty(id, l);
-            }
-          });
-        });
-    }
+    // No description match: a PO line counts only when it is linked to the
+    // item. Matching item codes inside free-text descriptions marked the
+    // wrong items as "PO Raised" (11 Dec 2026 audit: 20 of 21 matches wrong).
   }
 
   // ── Work-order detection for sub-assemblies ───────────────────────────────
@@ -306,8 +305,14 @@ async function fetchStockAlertBoard(companyId: string): Promise<{ rows: StockAle
         min_stock: minStock,
         aimed_stock: aimed,
         shortage,
-        actionedWith: itemsWithPO.has(r.id) ? "PO" : itemsWithWO.has(r.id) ? "WO" : null,
-        po_numbers: Array.from(poNumbersByItem.get(r.id) ?? []).sort().join(", "),
+        // The view's action_status is authoritative when present (open PO incl.
+        // draft / awaiting approval → PO; live job card, open work order or qty
+        // still at a vendor → in production). Client detection is the fallback.
+        actionedWith: actionFromView(r.action_status) ?? (itemsWithPO.has(r.id) ? "PO" : itemsWithWO.has(r.id) ? "WO" : null),
+        po_numbers: r.open_po_numbers ?? Array.from(poNumbersByItem.get(r.id) ?? []).sort().join(", "),
+        at_vendor_qty: Number(r.at_vendor_qty ?? 0) || 0,
+        unit: r.unit ?? "",
+        po_awaiting_approval_qty: Number(r.po_awaiting_approval_qty ?? 0) || 0,
         // The view's own severity is authoritative when present — never
         // recomputed here. The items-table fallback path has no such column,
         // so derive one locally: PO-covered wins over the raw stock-level
@@ -585,13 +590,13 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
 
   // ── Export (reuses exportToExcel — no new dependency) ──────────────────────
   const statusLabel = (r: StockAlertBoardRow) =>
-    r.actionedWith === "PO" ? "PO Raised" : r.actionedWith === "WO" ? "Production Started" : "Needs Action";
+    r.actionedWith === "PO" ? "PO Raised" : r.actionedWith === "WO" ? "In production" : "Needs Action";
 
   const EXPORT_VIEWS: Record<string, { label: string; slug: string; rows: () => StockAlertBoardRow[] }> = {
     all:                { label: "All (below min)",     slug: "All",                rows: () => rows },
     needs_action:       { label: "Needs Action",        slug: "Needs_Action",       rows: () => rows.filter((r) => !r.actionedWith) },
     po_raised:          { label: "PO Raised",           slug: "PO_Raised",          rows: () => rows.filter((r) => r.actionedWith === "PO") },
-    production_started: { label: "Production Started",   slug: "Production_Started", rows: () => rows.filter((r) => r.actionedWith === "WO") },
+    production_started: { label: "In production",   slug: "Production_Started", rows: () => rows.filter((r) => r.actionedWith === "WO") },
     current:            { label: "Current view",        slug: "Current_View",       rows: () => filteredRows },
   };
 
@@ -661,8 +666,10 @@ row.actionedWith === "PO" ? (
                     prefill_items: [{
                       item_id: row.id,
                       description: row.item_name,
-                      qty: Math.max(1, Math.ceil(row.shortage)),
-                      unit: "NOS",
+                      // The figure the board shows as "Suggested reorder" (up to
+                      // aimed qty, net of on order / awaiting approval / at vendor).
+                      qty: Math.max(1, Math.ceil(row.suggested_reorder_qty > 0 ? row.suggested_reorder_qty : row.shortage)),
+                      unit: row.unit || "NOS",
                     }],
                   },
                 })
@@ -843,7 +850,7 @@ row.actionedWith === "PO" ? (
                 <DropdownMenuItem onClick={() => handleExport("all")}>All (below min)</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => handleExport("needs_action")}>Needs Action</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => handleExport("po_raised")}>PO Raised</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => handleExport("production_started")}>Production Started</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleExport("production_started")}>In production</DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={() => handleExport("current")}>Current view</DropdownMenuItem>
               </DropdownMenuContent>
@@ -903,7 +910,7 @@ row.actionedWith === "PO" ? (
                 { key: "all",                label: "All",                count: totalBelow,       dot: null },
                 { key: "needs_action",       label: "Needs Action",       count: needsActionCount,  dot: "bg-red-500" },
                 { key: "po_raised",          label: "PO Raised",          count: poRaisedCount,     dot: "bg-green-500" },
-                { key: "production_started", label: "Production Started", count: prodStartedCount,  dot: "bg-blue-500" },
+                { key: "production_started", label: "In production", count: prodStartedCount,  dot: "bg-blue-500" },
               ] as { key: FilterKey; label: string; count: number; dot: string | null }[]
             ).map(({ key, label, count, dot }) => (
               <button

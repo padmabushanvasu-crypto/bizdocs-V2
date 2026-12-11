@@ -446,12 +446,12 @@ function StockRegisterInner() {
     }
 
     if (belowReorder) {
-      // Canonical reorder rule: COALESCE(min_stock_override, min_stock, 0) — a
-      // deliberate 0 override is honoured (null-check, not the falsy || the older
-      // display path used). Below-reorder = free stock at/under that threshold.
+      // One reorder rule across the app (Dec 2026): free stock below min_stock,
+      // the same rule as the stock_alerts view, so this filter lists exactly
+      // the items on Reorder Alerts.
       result = result.filter((r) => {
-        const em = r.min_stock_override ?? r.min_stock ?? 0;
-        return em > 0 && r.stock_free <= em;
+        const em = r.min_stock ?? 0;
+        return em > 0 && r.stock_free < em;
       });
     }
 
@@ -820,7 +820,7 @@ function StockRegisterInner() {
                 </tr>
               ) : (
                 filtered.map((row) => {
-                  const minReq = row.min_stock_override || row.min_stock || 0;
+                  const minReq = row.min_stock || 0;
 
                   return (
                     <tr
