@@ -85,6 +85,9 @@ export interface Item {
   // GRN/vendor traceability on DC issue — see rpc_dc_source_options /
   // rpc_set_dc_line_sources. Off (default) = automatic sourcing, unchanged.
   track_source?: boolean;
+  // How the item is sourced (OTP/DP/RMP/INN/FINI, route order) — see
+  // src/lib/procurement-category.ts. DB default '{}' = not set.
+  procurement_category?: string[];
 }
 
 export type StockBucket = 'free' | 'in_process' | 'in_subassembly_wip' | 'in_fg_wip' | 'in_fg_ready';

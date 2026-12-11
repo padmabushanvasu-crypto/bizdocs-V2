@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { fetchItems, createItem, updateItem, deleteItem, bulkDeleteItems, fetchItemClassifications, createItemClassification, type Item, type ItemFilters, type ItemClassification } from "@/lib/items-api";
+import { PROCUREMENT_CODES, PROCUREMENT_INFO, categoryRoute, normalizeCategory, type ProcurementCode } from "@/lib/procurement-category";
 import ItemsImportDialog from "@/components/ItemsImportDialog";
 import { exportToExcel, ITEMS_EXPORT_COLS } from "@/lib/export-utils";
 import { formatCurrency, formatNumber } from "@/lib/gst-utils";
@@ -56,6 +57,7 @@ const emptyItem = {
   // CHECK constraint would otherwise reject a partial set with a raw error).
   alt_unit: "", alt_factor: 0, alt_factor_mode: "" as "" | "fixed" | "variable",
   track_source: false,
+  procurement_category: [] as ProcurementCode[],
 };
 
 export default function Items() {
@@ -289,6 +291,7 @@ export default function Items() {
       alt_factor: item.alt_factor ?? 0,
       alt_factor_mode: (item.alt_factor_mode ?? "") as "" | "fixed" | "variable",
       track_source: (item as any).track_source ?? false,
+      procurement_category: normalizeCategory(item.procurement_category),
     });
     setFormOpen(true);
   };
@@ -622,6 +625,39 @@ export default function Items() {
                   <Label>Aimed Qty (Max)</Label>
                   <Input type="number" min={0} value={(form as any).aimed_stock || ""} onChange={(e) => setForm((f) => ({ ...f, aimed_stock: parseFloat(e.target.value) || 0 }))} placeholder="0" />
                 </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Category (how it is sourced)</Label>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Category">
+                  {PROCUREMENT_CODES.map((c) => {
+                    const on = form.procurement_category.includes(c);
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() =>
+                          setForm((f) => ({
+                            ...f,
+                            procurement_category: normalizeCategory(
+                              on ? f.procurement_category.filter((x) => x !== c) : [...f.procurement_category, c],
+                            ),
+                          }))
+                        }
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-xs font-medium transition-colors ${
+                          on ? PROCUREMENT_INFO[c].className : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span className="font-mono">{PROCUREMENT_INFO[c].num}</span> {PROCUREMENT_INFO[c].label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {form.procurement_category.length > 0
+                    ? categoryRoute(form.procurement_category)
+                    : "Not set. Pick every step the item goes through; it shows on Reorder Alerts."}
+                </p>
               </div>
               <div className="space-y-1.5">
                 <Label>Notes</Label>
