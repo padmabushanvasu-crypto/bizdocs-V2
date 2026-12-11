@@ -100,7 +100,7 @@ function setWide(wide: boolean) {
 
 const headerTexts = () => screen.getAllByRole("columnheader").map((h) => h.textContent);
 const OLD_HEADERS = [
-  "Item Code", "Item Name", "Type", "Severity", "Current Stock", "Min Stock",
+  "Item Code", "Item Name", "Type", "Category", "Severity", "Current Stock", "Min Stock",
   "Aimed Qty", "Shortage", "Suggested Reorder", "On Order", "Action", "PO No.",
 ];
 

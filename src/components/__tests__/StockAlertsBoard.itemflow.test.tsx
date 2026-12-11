@@ -73,7 +73,7 @@ describe("StockAlertsBoard — process-flow column", () => {
     renderBoard(true);
     await screen.findByText("TEST PIVOT");
     expect(headerTexts()).toEqual([
-      "Item Code", "Item Name", "Type", "Severity", "Current Stock", "Min Stock",
+      "Item Code", "Item Name", "Type", "Category", "Severity", "Current Stock", "Min Stock",
       "Aimed Qty", "Shortage", "Suggested Reorder", "On Order", "Action", "PO No.",
     ]);
     expect(screen.queryByText("Process Flow")).toBeNull();
@@ -95,7 +95,7 @@ describe("StockAlertsBoard — process-flow column", () => {
     renderBoard(true);
     await screen.findByText("TEST PIVOT");
     expect(headerTexts()).toEqual([
-      "Item Code", "Item Name", "Type", "Severity", "Current Stock", "Min Stock",
+      "Item Code", "Item Name", "Type", "Category", "Severity", "Current Stock", "Min Stock",
       "Aimed Qty", "Shortage", "Suggested Reorder", "On Order", "Process Flow", "Action", "PO No.",
     ]);
     await screen.findByText(/40 NOS out on DC-26-27\/0602 for Turning - CNC at Vendor A, due back 10 Dec\. Next after return: DRILLING\./);
