@@ -3,6 +3,8 @@ import { formatFlowQty, type ItemFlow } from "@/lib/item-flow";
 import { ItemFlowTrack } from "@/components/ItemFlowTrack";
 import { ItemFlowBody } from "@/components/ItemFlowBody";
 import { ItemFlowPanel } from "@/components/ItemFlowPanel";
+import { CategoryTags } from "@/components/CategoryTags";
+import { PROCUREMENT_INFO, categoryRoute, type ProcurementCode } from "@/lib/procurement-category";
 
 // Stock alerts in the new layout: four columns (Item, Short by, Process flow,
 // What to do) with the selected item's full route fixed on the right. On a
@@ -25,6 +27,8 @@ export interface AlertFlowRow {
   suggested_reorder_qty: number;
   on_order_qty: number;
   po_numbers: string;
+  /** How the item is sourced (items.procurement_category), route order. Optional: absent = not set. */
+  procurement_category?: ProcurementCode[];
 }
 
 interface Props<T extends AlertFlowRow> {
@@ -75,6 +79,7 @@ function Numbers({ row, unit }: { row: AlertFlowRow; unit: string }) {
     ["Suggested reorder", `${qty(row.suggested_reorder_qty)}${u}`],
     ["On order", row.on_order_qty > 0 ? `${qty(row.on_order_qty)}${u}` : "—"],
     ["PO No.", row.po_numbers || "—"],
+    ["Category", (row.procurement_category ?? []).map((c) => PROCUREMENT_INFO[c].label).join(" + ") || "Not set"],
   ];
   return (
     <dl className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 border-t border-slate-100 pt-3 text-xs">
@@ -132,6 +137,9 @@ export function StockAlertsFlowView<T extends AlertFlowRow>({
             <span className="block text-sm text-slate-800 leading-snug">{row.item_name}</span>
             <span className="block text-[11px] text-slate-500">{typeLabel(row.item_type)}</span>
           </button>
+          {(row.procurement_category?.length ?? 0) > 0 && (
+            <CategoryTags codes={row.procurement_category ?? []} className="mt-1" />
+          )}
         </div>
 
         <div role="cell" className="md:text-right">
@@ -162,6 +170,11 @@ export function StockAlertsFlowView<T extends AlertFlowRow>({
 
         <div role="cell" className="flex flex-wrap items-center gap-2 md:block md:space-y-1">
           {renderAction(row)}
+          {(row.procurement_category?.length ?? 0) > 0 && (
+            <span className="block text-[11px] leading-snug text-slate-600" data-testid="category-route">
+              {categoryRoute(row.procurement_category ?? [])}
+            </span>
+          )}
           {row.po_numbers && (
             <span className="block font-mono text-[11px] text-slate-600 break-words" title={row.po_numbers}>
               {row.po_numbers}

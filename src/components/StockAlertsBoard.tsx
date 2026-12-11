@@ -42,6 +42,16 @@ import { ItemFlowTrack } from "@/components/ItemFlowTrack";
 import { ItemFlowPanel } from "@/components/ItemFlowPanel";
 import { StockAlertsFlowView } from "@/components/StockAlertsFlowView";
 import { SafePanel } from "@/components/SafePanel";
+import { CategoryTags } from "@/components/CategoryTags";
+import {
+  PROCUREMENT_CODES,
+  PROCUREMENT_INFO,
+  categoryShort,
+  matchesCategory,
+  normalizeCategory,
+  type CategoryFilter,
+  type ProcurementCode,
+} from "@/lib/procurement-category";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -65,6 +75,9 @@ interface StockAlertBoardRow {
   on_order_qty: number;
   net_shortage: number;
   suggested_reorder_qty: number;
+  // items.procurement_category (Dec 2026) — how the item is sourced, route
+  // order. Display and filter only; [] when not set.
+  procurement_category: ProcurementCode[];
 }
 
 interface WoFormState {
@@ -121,7 +134,7 @@ async function fetchStockAlertBoard(companyId: string): Promise<{ rows: StockAle
     // Fallback: items table direct query filtered by companyId prop (no hardcoded ID)
     const { data: itemsData, error: itemsError } = await (supabase as any)
       .from("items")
-      .select("id, item_code, description, item_type, stock_free, min_stock, aimed_stock")
+      .select("id, item_code, description, item_type, stock_free, min_stock, aimed_stock, procurement_category")
       .eq("company_id", companyId)
       .neq("item_type", "service")
       .neq("item_type", "finished_good")
@@ -303,6 +316,7 @@ async function fetchStockAlertBoard(companyId: string): Promise<{ rows: StockAle
         on_order_qty: r.on_order_qty ?? poQtyByItem.get(r.id) ?? 0,
         net_shortage: r.net_shortage ?? shortage,
         suggested_reorder_qty: r.suggested_reorder_qty ?? (aimed > 0 ? Math.max(0, aimed - stock) : shortage),
+        procurement_category: normalizeCategory(r.procurement_category),
       };
     })
     // Suppress items already at or above aimed stock
@@ -429,6 +443,9 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
   // changes what the existing filter pills above (needs_action/po_raised/
   // production_started/all) match.
   const [showCoveredByPO, setShowCoveredByPO] = useState(false);
+  // Procurement category filter — a second row of pills, combined with the
+  // status filter above. Default "all" leaves the board exactly as before.
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
 
   const { data: alertData, isLoading, refetch, isFetching, dataUpdatedAt } = useQuery({
     queryKey: ["stock-alerts-board", companyId],
@@ -466,7 +483,7 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
   });
   const flowErrorText = flowsError ? (flowsError instanceof Error ? flowsError.message : String(flowsError)) : null;
   const flowPanelRow = flowPanelRowId ? rows.find((r) => r.id === flowPanelRowId) ?? null : null;
-  const tableColCount = itemFlowOn ? 13 : 12;
+  const tableColCount = itemFlowOn ? 14 : 13;
 
   // Items for WO dialog dropdown (only fetched when dialog is open)
   const { data: itemsData } = useQuery({
@@ -544,12 +561,22 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
   const poRaisedCount      = rows.filter((r) => r.actionedWith === "PO").length;
   const prodStartedCount   = rows.filter((r) => r.actionedWith === "WO").length;
 
-  const filteredRows = rows.filter((r) => {
+  const statusRows = rows.filter((r) => {
     if (activeFilter === "needs_action")       return !r.actionedWith;
     if (activeFilter === "po_raised")          return r.actionedWith === "PO";
     if (activeFilter === "production_started") return r.actionedWith === "WO";
     return true; // "all"
   });
+  const filteredRows = statusRows.filter((r) => matchesCategory(r.procurement_category, categoryFilter));
+  // Category pill counts follow the status filter, so each number is what
+  // the table shows when that pill is picked.
+  const categoryCounts: Record<CategoryFilter, number> = {
+    all: statusRows.length,
+    none: statusRows.filter((r) => r.procurement_category.length === 0).length,
+    ...(Object.fromEntries(
+      PROCUREMENT_CODES.map((c) => [c, statusRows.filter((r) => r.procurement_category.includes(c)).length]),
+    ) as Record<ProcurementCode, number>),
+  };
 
   // 'covered_by_po' rows fold out of the main table into a collapsed section
   // below it (see showCoveredByPO), independent of which filter pill is active.
@@ -577,6 +604,7 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
       item_code: r.item_code,
       item_name: r.item_name,
       type: ITEM_TYPE_LABELS[r.item_type] ?? r.item_type,
+      category: categoryShort(r.procurement_category),
       severity: SEVERITY_LABELS[r.severity] ?? r.severity,
       current_stock: r.current_stock ?? 0,
       min_stock: r.min_stock ?? 0,
@@ -591,6 +619,7 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
       { key: "item_code", label: "Item Code", width: 16 },
       { key: "item_name", label: "Item Name", width: 36 },
       { key: "type", label: "Type", width: 16 },
+      { key: "category", label: "Category", width: 18 },
       { key: "severity", label: "Severity", width: 16 },
       { key: "current_stock", label: "Current Stock", type: "number", width: 14 },
       { key: "min_stock", label: "Min Stock", type: "number", width: 12 },
@@ -676,6 +705,9 @@ row.actionedWith === "PO" ? (
           </span>
         </td>
         <td className="px-4 py-2">
+          <CategoryTags codes={row.procurement_category} />
+        </td>
+        <td className="px-4 py-2">
           <span className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-medium ${severityCls}`}>
             {row.severity === "negative" && "⚠ "}
             {severityLabel}
@@ -732,6 +764,7 @@ row.actionedWith === "PO" ? (
                   <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-32 border-b border-slate-200">Item Code</th>
                   <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide border-b border-slate-200">Item Name</th>
                   <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-32 border-b border-slate-200">Type</th>
+                  <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-36 border-b border-slate-200">Category</th>
                   <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide w-32 border-b border-slate-200">Severity</th>
                   <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-28 border-b border-slate-200">Current Stock</th>
                   <th className="sticky top-0 z-20 bg-slate-50 px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wide w-24 border-b border-slate-200">Min Stock</th>
@@ -884,6 +917,38 @@ row.actionedWith === "PO" ? (
               >
                 {dot && <span className={`h-1.5 w-1.5 rounded-full ${dot} ${activeFilter === key ? "opacity-80" : ""}`} />}
                 {label} ({count})
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* ── Category pills — narrow the list by how the item is sourced ── */}
+        {!isLoading && rows.length > 0 && (
+          <div
+            className="flex items-center gap-2 px-4 lg:px-5 py-2 border-b border-slate-100 shrink-0 flex-wrap"
+            role="group"
+            aria-label="Filter by category"
+          >
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mr-1">Category</span>
+            {(
+              [
+                { key: "all", label: "All" },
+                ...PROCUREMENT_CODES.map((c) => ({ key: c, label: PROCUREMENT_INFO[c].label })),
+                { key: "none", label: "Not set" },
+              ] as { key: CategoryFilter; label: string }[]
+            ).map(({ key, label }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setCategoryFilter(key)}
+                aria-pressed={categoryFilter === key}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                  categoryFilter === key
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-muted-foreground hover:bg-muted/80"
+                }`}
+              >
+                {label} ({categoryCounts[key]})
               </button>
             ))}
           </div>
