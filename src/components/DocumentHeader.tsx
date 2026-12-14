@@ -11,8 +11,12 @@ export function DocumentHeader() {
 
   if (!company) return null;
 
+  // Company Settings saves logo_url as the full public URL. Older rows may hold
+  // only the storage path, so build the public URL only in that case.
   const logoUrl = company.logo_url
-    ? supabase.storage.from("company-assets").getPublicUrl(company.logo_url).data.publicUrl
+    ? /^https?:\/\//i.test(company.logo_url)
+      ? company.logo_url
+      : supabase.storage.from("company-assets").getPublicUrl(company.logo_url).data.publicUrl
     : null;
 
   const addressParts = [
