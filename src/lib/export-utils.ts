@@ -959,78 +959,6 @@ export function buildStockRegisterWorkbook(
   return { workbook: wb, filename };
 }
 
-// ── Stock Register — Sub-assembly wise ──────────────────────────────────────
-// Groups stock rows under each sub-assembly using its direct BOM components
-// (bom_lines parent_item_id -> child_item_id). A component used by several
-// sub-assemblies appears under each. Stock figures are reused unchanged.
-export interface SubAssemblyStockGroup<T> {
-  label: string; // "<code> — <description>"
-  rows: T[];
-}
-
-export function groupStockBySubAssembly<
-  T extends { id: string; item_code?: string; description?: string; item_type?: string },
->(
-  rows: T[],
-  bomLines: { parent_item_id: string; child_item_id: string }[],
-): SubAssemblyStockGroup<T>[] {
-  const byId = new Map<string, T>(rows.map((r) => [r.id, r]));
-  const childrenOf = new Map<string, Set<string>>();
-  for (const l of bomLines) {
-    if (!childrenOf.has(l.parent_item_id)) childrenOf.set(l.parent_item_id, new Set());
-    childrenOf.get(l.parent_item_id)!.add(l.child_item_id);
-  }
-  const groups: SubAssemblyStockGroup<T>[] = [];
-  const parents = rows
-    .filter((r) => r.item_type === "sub_assembly" && childrenOf.has(r.id))
-    .sort((a, b) => (a.item_code ?? "").localeCompare(b.item_code ?? ""));
-  for (const p of parents) {
-    const children = [...childrenOf.get(p.id)!]
-      .map((id) => byId.get(id))
-      .filter((c): c is T => !!c)
-      .sort((a, b) => (a.item_code ?? "").localeCompare(b.item_code ?? ""));
-    if (children.length === 0) continue;
-    groups.push({
-      label: p.description ? `${p.item_code ?? ""} — ${p.description}` : (p.item_code ?? ""),
-      rows: children,
-    });
-  }
-  return groups;
-}
-
-// One sheet, "Sub-assembly" column first, existing stock columns unchanged.
-// No grand total (a component can sit under several sub-assemblies).
-export function buildStockBySubAssemblyWorkbook(
-  groups: SubAssemblyStockGroup<StockStatusRowLike>[],
-  opts: { companyName: string },
-): { workbook: XLSX.WorkBook; filename: string } {
-  const flat = groups.flatMap((g) => g.rows);
-  const labels = groups.flatMap((g) => g.rows.map(() => g.label));
-  const base = buildStockRegisterWorkbook(flat, { companyName: opts.companyName, mode: "all" });
-  const src = base.workbook.Sheets[base.workbook.SheetNames[0]];
-  const aoa = XLSX.utils.sheet_to_json<any[]>(src, { header: 1, raw: true });
-  // Drop the base builder's footer totals row; rebuild with the new first column.
-  const body = aoa.slice(0, 1 + flat.length);
-  const out: any[][] = body.map((row, i) => [i === 0 ? "Sub-assembly" : labels[i - 1], ...row]);
-  const ws = XLSX.utils.aoa_to_sheet(out);
-  for (let r = 0; r < out.length; r++) {
-    const width = out[0].length;
-    for (let c = 0; c < width; c++) {
-      const dst: any = ws[XLSX.utils.encode_cell({ r, c })];
-      if (!dst) continue;
-      const from: any = src[XLSX.utils.encode_cell({ r, c: Math.max(c - 1, 0) })];
-      if (from?.s) dst.s = from.s;
-      if (c > 0 && from?.z) dst.z = from.z;
-    }
-  }
-  const srcCols: any[] = (src["!cols"] as any[]) ?? [];
-  ws["!cols"] = [{ wch: 36 }, ...srcCols];
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "By Sub-assembly");
-  const filename = `stock-register_${slugifyCompanyName(opts.companyName)}_sub-assembly-wise_${nowStampLocal()}.xlsx`;
-  return { workbook: wb, filename };
-}
-
 // ── Enterprise report sheet (header block + styled table + totals + print) ──
 // Shared builder used by the store-receipt / store-acceptance exports. Lays out a
 // report-header block (company / title / filters / generated-at), a styled
@@ -1287,6 +1215,12 @@ export interface StockPeriodSheetInput {
   }>;
   /** Add Standard Cost + Opening/Inward/Outward/Adjustment/Closing value columns. */
   includeValues?: boolean;
+  /**
+   * Grouped export (BOM components under each sub-assembly / finished good):
+   * adds a first column with the parent for each row, same order as `rows`, and
+   * drops the TOTAL row (a component listed under several parents repeats).
+   */
+  group?: { columnTitle: string; labels: string[] };
 }
 
 const PERIOD_FOOTNOTE =
@@ -1297,7 +1231,13 @@ function buildStockPeriodSheet(
   opts: { companyName: string; periodLabel: string; generatedAt: string },
 ): XLSX.WorkSheet {
   const withValues = !!input.includeValues;
+  const group = input.group;
+  if (group && group.labels.length !== input.rows.length) {
+    throw new Error("Grouped stock export: one parent label is needed per row");
+  }
+  const g = group ? 1 : 0; // column offset when the parent column is added
   const headers = [
+    ...(group ? [group.columnTitle] : []),
     "S.No", "Item Code", "Drawing No", "Description", "Type", "UOM",
     "Opening", "Inward", "Outward", "Adjustment", "Closing",
     ...(withValues
@@ -1317,6 +1257,7 @@ function buildStockPeriodSheet(
     tot.adjustment += r.adjustment;
     tot.closing += r.closing;
     const base = [
+      ...(group ? [group.labels[i]] : []),
       i + 1, r.item_code, r.drawing_number ?? "", r.description, typeLabel(r.item_type), r.unit,
       r.opening, r.inward, r.outward, r.adjustment, r.closing,
     ];
@@ -1334,6 +1275,7 @@ function buildStockPeriodSheet(
     return [...base, c, v.opening, v.inward, v.outward, v.adjustment, v.closing];
   });
   const totalsRow = [
+    ...(group ? [""] : []),
     "", "TOTAL", "", "", "", "", tot.opening, tot.inward, tot.outward, tot.adjustment, tot.closing,
     ...(withValues ? ["", val.opening, val.inward, val.outward, val.adjustment, val.closing] : []),
   ];
@@ -1341,6 +1283,9 @@ function buildStockPeriodSheet(
     ? ` Value = quantity × standard cost (as on the Stock Register).${
         noCostWithStock ? ` ${noCostWithStock} item(s) with stock/movement have no standard cost and are valued at ₹0.` : ""
       }`
+    : "";
+  const groupNote = group
+    ? ` Rows are the direct BOM components of each ${group.columnTitle.toLowerCase()}; a component used in several is listed under each, so there is no grand total.`
     : "";
 
   const aoa: any[][] = [
@@ -1351,15 +1296,17 @@ function buildStockPeriodSheet(
     [],
     headers,
     ...dataRows,
-    totalsRow,
+    ...(group ? [] : [totalsRow]),
     [],
-    [PERIOD_FOOTNOTE + valueNote],
+    [PERIOD_FOOTNOTE + valueNote + groupNote],
   ];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
 
   const headerRow = 5;
-  const totalsIdx = headerRow + 1 + dataRows.length;
-  const footnoteIdx = totalsIdx + 2;
+  // Last styled row: the TOTAL row, or the last data row in a grouped sheet.
+  const totalsIdx = group ? -1 : headerRow + 1 + dataRows.length;
+  const lastStyledIdx = group ? headerRow + dataRows.length : totalsIdx;
+  const footnoteIdx = lastStyledIdx + 2;
   ws["!merges"] = [0, 1, 2, 3, footnoteIdx].map((r) => ({ s: { r, c: 0 }, e: { r, c: ncols - 1 } }));
 
   const blockStyles: Record<number, any> = {
@@ -1374,7 +1321,7 @@ function buildStockPeriodSheet(
     if (ws[ref]) ws[ref].s = s;
   }
 
-  for (let r = headerRow; r <= totalsIdx; r++) {
+  for (let r = headerRow; r <= lastStyledIdx; r++) {
     for (let c = 0; c < ncols; c++) {
       const cell: any = ws[XLSX.utils.encode_cell({ r, c })];
       if (!cell) continue;
@@ -1386,8 +1333,8 @@ function buildStockPeriodSheet(
         };
         continue;
       }
-      const isQty = c >= 6;
-      const fmt = c >= 11 ? RUPEE_FMT : PERIOD_QTY_FMT;
+      const isQty = c >= 6 + g;
+      const fmt = c >= 11 + g ? RUPEE_FMT : PERIOD_QTY_FMT;
       if (isQty && typeof cell.v === "number") {
         cell.t = "n";
         cell.z = fmt;
@@ -1396,7 +1343,7 @@ function buildStockPeriodSheet(
       const zebra = !isTotals && (r - headerRow - 1) % 2 === 1 ? { fill: { fgColor: { rgb: "F8FAFC" } } } : {};
       cell.s = {
         ...zebra,
-        alignment: { horizontal: isQty ? "right" : c === 0 ? "center" : "left", vertical: "center" },
+        alignment: { horizontal: isQty ? "right" : c === g ? "center" : "left", vertical: "center" },
         ...(isQty ? { numFmt: fmt } : {}),
         ...(isTotals
           ? { font: { bold: true, sz: 11 }, border: { top: { style: "medium", color: { rgb: "94A3B8" } } } }
@@ -1405,7 +1352,7 @@ function buildStockPeriodSheet(
     }
   }
 
-  ws["!cols"] = [6, 18, 18, 42, 14, 8, 14, 14, 14, 14, 14, ...(withValues ? [16, 18, 18, 18, 18, 18] : [])].map((wch) => ({ wch }));
+  ws["!cols"] = [...(group ? [36] : []), 6, 18, 18, 42, 14, 8, 14, 14, 14, 14, 14, ...(withValues ? [16, 18, 18, 18, 18, 18] : [])].map((wch) => ({ wch }));
   // Freeze below the column-header row. NOTE: the pinned xlsx-js-style (1.2.0) has
   // no frozen-pane writer and silently drops this on write (same limitation as
   // buildStockRegisterWorkbook); it is set so it takes effect if the library is upgraded.
@@ -1417,7 +1364,7 @@ function buildStockPeriodSheet(
 
 export function buildStockPeriodWorkbook(
   sheets: StockPeriodSheetInput[],
-  opts: { companyName: string; from: string; to: string; generatedAt: string },
+  opts: { companyName: string; from: string; to: string; generatedAt: string; fileSuffix?: string },
 ): { workbook: XLSX.WorkBook; filename: string } {
   const periodLabel = `${formatPlainDateIN(opts.from)} to ${formatPlainDateIN(opts.to)}`;
   const wb = XLSX.utils.book_new();
@@ -1428,7 +1375,7 @@ export function buildStockPeriodWorkbook(
       s.sheetName,
     );
   }
-  const filename = `Stock-Register_${slugifyCompanyName(opts.companyName)}_${opts.from}_to_${opts.to}.xlsx`;
+  const filename = `Stock-Register_${slugifyCompanyName(opts.companyName)}_${opts.from}_to_${opts.to}${opts.fileSuffix ?? ""}.xlsx`;
   return { workbook: wb, filename };
 }
 
