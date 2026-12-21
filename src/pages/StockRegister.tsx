@@ -21,9 +21,8 @@ import { fetchStockStatus, fetchStockMovements, fetchStockRegisterPeriod, type S
 import { fetchPendingQCGRNs } from "@/lib/grn-api";
 import { fetchCompanySettings } from "@/lib/settings-api";
 import { formatCurrency, formatNumber } from "@/lib/gst-utils";
-import { buildStockRegisterWorkbook, buildStockPeriodWorkbook, buildStockBySubAssemblyWorkbook, groupStockBySubAssembly, downloadWorkbook } from "@/lib/export-utils";
-import { supabase } from "@/integrations/supabase/client";
-import { getCompanyId } from "@/lib/auth-helpers";
+import { buildStockRegisterWorkbook, buildStockPeriodWorkbook, downloadWorkbook } from "@/lib/export-utils";
+import { applyPeriodScope, fetchBomStructure, scopeSuffix, BOM_PARENT_LABEL } from "@/lib/stock-period-scope";
 import { nowStampIST } from "@/lib/date-ist";
 import { StockPeriodExportModal, type StockPeriodExportOptions } from "@/components/StockPeriodExportModal";
 import { useToast } from "@/hooks/use-toast";
@@ -308,56 +307,39 @@ function StockRegisterInner() {
     }
   };
 
-  const handleSubAssemblyExport = async () => {
-    if (isExporting) return;
-    setIsExporting(true);
-    try {
-      const companyId = await getCompanyId();
-      const lines: { parent_item_id: string; child_item_id: string }[] = [];
-      for (let from = 0; ; from += 1000) {
-        const { data, error } = await (supabase as any)
-          .from("bom_lines")
-          .select("parent_item_id, child_item_id")
-          .eq("company_id", companyId)
-          .order("id", { ascending: true })
-          .range(from, from + 999);
-        if (error) throw error;
-        lines.push(...((data ?? []) as typeof lines));
-        if (!data || data.length < 1000) break;
-      }
-      const groups = groupStockBySubAssembly(rows, lines);
-      if (groups.length === 0) {
-        toast({ title: "No sub-assemblies with BOM components found" });
-        return;
-      }
-      const { workbook, filename } = buildStockBySubAssemblyWorkbook(groups, { companyName });
-      downloadWorkbook(workbook, filename);
-      toast({ title: `Exported ${groups.length} sub-assemblies to ${filename}` });
-    } catch (err: any) {
-      console.error("[StockRegister] sub-assembly export failed:", err);
-      toast({ title: "Export failed", description: err?.message ?? "Unknown error", variant: "destructive" });
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
   const handlePeriodExport = async (opts: StockPeriodExportOptions) => {
     if (isExporting) return;
     setIsExporting(true);
     try {
-      const { from, to, includeAtVendor, includeZeroRows } = opts;
-      const free = await fetchStockRegisterPeriod(from, to, "free", { includeZeroRows });
+      const { from, to, includeAtVendor, includeZeroRows, scope } = opts;
+      const bom = scope.kind === "bom" ? await fetchBomStructure() : undefined;
+      const suffix = scopeSuffix(scope, bom);
       const includeValues = !hideCosts;
-      const sheets = [{ sheetName: "In Store", title: "Stock Register — In Store", rows: free, includeValues }];
+      // Same figures as before; the scope only picks and orders rows (display-only).
+      const sheetFor = (sheetName: string, title: string, rows: Awaited<ReturnType<typeof fetchStockRegisterPeriod>>) => {
+        const scoped = applyPeriodScope(rows, scope, bom);
+        return {
+          sheetName,
+          title: title + suffix.title,
+          rows: scoped.rows,
+          includeValues,
+          ...(scoped.groupLabels && scope.kind === "bom"
+            ? { group: { columnTitle: BOM_PARENT_LABEL[scope.parentType], labels: scoped.groupLabels } }
+            : {}),
+        };
+      };
+      const free = await fetchStockRegisterPeriod(from, to, "free", { includeZeroRows });
+      const sheets = [sheetFor("In Store", "Stock Register — In Store", free)];
       if (includeAtVendor) {
         const inProcess = await fetchStockRegisterPeriod(from, to, "in_process", { includeZeroRows });
-        sheets.push({ sheetName: "At Vendor", title: "Stock Register — At Vendor", rows: inProcess, includeValues });
+        sheets.push(sheetFor("At Vendor", "Stock Register — At Vendor", inProcess));
       }
       const { workbook, filename } = buildStockPeriodWorkbook(sheets, {
         companyName,
         from,
         to,
         generatedAt: nowStampIST(),
+        fileSuffix: suffix.file,
       });
       downloadWorkbook(workbook, filename);
       setPeriodModalOpen(false);
@@ -736,18 +718,6 @@ function StockRegisterInner() {
             >
               <Download className="h-4 w-4 mr-1.5" />
               {isExporting ? "Exporting…" : "Export all items"}
-            </Button>
-          )}
-          {canExport && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-9"
-              disabled={isExporting}
-              onClick={handleSubAssemblyExport}
-            >
-              <Download className="h-4 w-4 mr-1.5" />
-              Sub-assembly wise
             </Button>
           )}
           {canExport && (
