@@ -246,49 +246,51 @@ export interface GrnReceiptEvent {
   created_at: string;
 }
 
-// Pre-queries behind the drawing-number and Non-Conforming filters: both narrow
-// the list to a set of grn ids via grn_line_items. Returns `empty: true` when a
-// filter is active but matches no GRN (the list is then empty by definition).
-async function resolveGrnLineFilterIds(
-  companyId: string,
-  filters: GRNFilters,
-): Promise<{ empty: boolean; drawingGrnIds: string[] | null; nonConformingGrnIds: string[] | null }> {
-  let drawingGrnIds: string[] | null = null;
+// The drawing-number and Non-Conforming filters narrow the GRN list by its
+// line items. They used to pre-fetch matching grn ids and send them back as
+// id=in.(...). A broad drawing search matched ~800 GRNs, which made a ~30 KB
+// URL that the API rejected with a 500, and the pre-query was also capped at
+// 1000 rows. Now each filter is an empty embed of grn_line_items, filtered
+// server-side, plus "<alias> is not null" so only GRNs with a matching line
+// are kept (PostgREST "empty embed" + aliased filters). Count and paging still
+// apply to GRNs, one row per GRN.
+const GRN_LINE_DRAWING_ALIAS = "dl_match";
+const GRN_LINE_NC_ALIAS = "nc_match";
+
+function grnLineFilterSelect(filters: GRNFilters): string {
+  const parts: string[] = [];
+  if (filters.drawingNumber?.trim() && sanitizeSearchTerm(filters.drawingNumber)) {
+    parts.push(`${GRN_LINE_DRAWING_ALIAS}:grn_line_items()`);
+  }
+  if (filters.hasNonConforming) parts.push(`${GRN_LINE_NC_ALIAS}:grn_line_items()`);
+  return parts.length ? `,${parts.join(",")}` : "";
+}
+
+function applyGrnLineFilters(query: any, filters: GRNFilters, companyId: string) {
   if (filters.drawingNumber?.trim()) {
     const term = sanitizeSearchTerm(filters.drawingNumber);
     if (term) {
-      const { data: lineMatches } = await (supabase as any)
-        .from("grn_line_items")
-        .select("grn_id")
-        .eq("company_id", companyId)
-        .ilike("drawing_number", `%${term}%`);
-      drawingGrnIds = [...new Set(((lineMatches ?? []) as any[]).map((r) => r.grn_id).filter(Boolean))] as string[];
-      if (drawingGrnIds.length === 0) return { empty: true, drawingGrnIds, nonConformingGrnIds: null };
+      query = query
+        .eq(`${GRN_LINE_DRAWING_ALIAS}.company_id`, companyId)
+        .ilike(`${GRN_LINE_DRAWING_ALIAS}.drawing_number`, `%${term}%`)
+        .not(GRN_LINE_DRAWING_ALIAS, "is", null);
     }
   }
-
   // "Non-Conforming" pill: GRNs having any line with non_conforming_qty > 0. Not
-  // a grn_stage — resolved to a grn_id set here so pagination/count stay correct.
-  let nonConformingGrnIds: string[] | null = null;
+  // a grn_stage. Separate alias, so it can be a different line from the
+  // drawing match (same meaning as before).
   if (filters.hasNonConforming) {
-    const { data: ncMatches } = await (supabase as any)
-      .from("grn_line_items")
-      .select("grn_id")
-      .eq("company_id", companyId)
-      .gt("non_conforming_qty", 0);
-    nonConformingGrnIds = [...new Set(((ncMatches ?? []) as any[]).map((r) => r.grn_id).filter(Boolean))] as string[];
-    if (nonConformingGrnIds.length === 0) return { empty: true, drawingGrnIds, nonConformingGrnIds };
+    query = query
+      .eq(`${GRN_LINE_NC_ALIAS}.company_id`, companyId)
+      .gt(`${GRN_LINE_NC_ALIAS}.non_conforming_qty`, 0)
+      .not(GRN_LINE_NC_ALIAS, "is", null);
   }
-  return { empty: false, drawingGrnIds, nonConformingGrnIds };
+  return query;
 }
 
 // The list filters shared by fetchGRNs (paged screen) and fetchDcGrnsForExport
 // (full export), so an export can never drift from what the screen shows.
-function applyGrnListFilters(
-  query: any,
-  filters: GRNFilters,
-  ids: { drawingGrnIds: string[] | null; nonConformingGrnIds: string[] | null },
-) {
+function applyGrnListFilters(query: any, filters: GRNFilters, companyId: string) {
   const { search, status = "all", grn_type, month, inwardSlNo } = filters;
   if (!filters.showDeleted) query = query.neq("status", "deleted");
   if (status && status !== "all") query = query.eq("status", status);
@@ -318,11 +320,7 @@ function applyGrnListFilters(
       query = query.or(orParts.join(","));
     }
   }
-  if (ids.drawingGrnIds) query = query.in("id", ids.drawingGrnIds);
-  // Multiple .in on the same column AND together, so this intersects with any
-  // drawing-number restriction above.
-  if (ids.nonConformingGrnIds) query = query.in("id", ids.nonConformingGrnIds);
-  return query;
+  return applyGrnLineFilters(query, filters, companyId);
 }
 
 export async function fetchGRNs(filters: GRNFilters = {}) {
@@ -334,11 +332,11 @@ export async function fetchGRNs(filters: GRNFilters = {}) {
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
-  const ids = await resolveGrnLineFilterIds(companyId, filters);
-  if (ids.empty) return { data: [], count: 0 };
-
-  let query = (supabase as any).from("grns").select("*", { count: "exact" }).order("created_at", { ascending: false });
-  query = applyGrnListFilters(query, filters, ids);
+  let query = (supabase as any)
+    .from("grns")
+    .select(`*${grnLineFilterSelect(filters)}`, { count: "exact" })
+    .order("created_at", { ascending: false });
+  query = applyGrnListFilters(query, filters, companyId);
   query = query.range(from, to);
   const { data, error, count } = await query;
   if (error) throw error;
@@ -413,15 +411,12 @@ export async function fetchDcGrnsForExport(filters: GRNFilters = {}): Promise<Dc
   if (!companyId) throw new Error("Cannot export: account not linked to a company.");
 
   const f: GRNFilters = { ...filters, grn_type: "dc_grn" };
-  const ids = await resolveGrnLineFilterIds(companyId, f);
-  if (ids.empty) return [];
-
   const grns = await fetchAllPages(
     () =>
       applyGrnListFilters(
-        (supabase as any).from("grns").select("*").eq("company_id", companyId).eq("grn_type", "dc_grn"),
+        (supabase as any).from("grns").select(`*${grnLineFilterSelect(f)}`).eq("company_id", companyId).eq("grn_type", "dc_grn"),
         f,
-        ids,
+        companyId,
       )
         .order("grn_date", { ascending: true })
         .order("id", { ascending: true }),
