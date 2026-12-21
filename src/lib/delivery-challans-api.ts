@@ -1848,13 +1848,17 @@ export async function fetchPendingDCApprovals(): Promise<PendingApprovalDC[]> {
   const dcs = (data ?? []) as unknown as DeliveryChallan[];
   if (dcs.length === 0) return [];
   const dcIds = dcs.map((d) => d.id);
-  const { data: lineItems } = await supabase
+  // dc_line_items links to its DC by dc_id (there is no delivery_challan_id
+  // column; the old name returned a 400 and every count showed 0).
+  const { data: lineItems, error: lineError } = await supabase
     .from('dc_line_items')
-    .select('delivery_challan_id')
-    .in('delivery_challan_id', dcIds);
+    .select('dc_id')
+    .eq('company_id', companyId)
+    .in('dc_id', dcIds);
+  if (lineError) throw lineError;
   const countMap: Record<string, number> = {};
   (lineItems ?? []).forEach((li: any) => {
-    countMap[li.delivery_challan_id] = (countMap[li.delivery_challan_id] ?? 0) + 1;
+    countMap[li.dc_id] = (countMap[li.dc_id] ?? 0) + 1;
   });
   return dcs.map((d) => ({ ...d, line_item_count: countMap[d.id] ?? 0 }));
 }
