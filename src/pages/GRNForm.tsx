@@ -28,6 +28,7 @@ import {
 } from "@/lib/grn-api";
 import { isFinalBatch } from "@/lib/dc-receipt-utils";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/useAuth";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -398,17 +399,10 @@ function GRNFormInner({ defaultGrnType }: Props) {
 
   // ── Data fetching ──────────────────────────────────────────────────────────
 
-  const { data: userRoleData } = useQuery({
-    queryKey: ["current-user-role"],
-    queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return null;
-      const { data } = await (supabase as any).from("user_roles").select("role").eq("user_id", user.id).maybeSingle();
-      return data;
-    },
-    staleTime: 5 * 60 * 1000,
-  });
-  const isAdmin = (userRoleData as any)?.role === 'admin' || (userRoleData as any)?.role === 'finance';
+  // Role comes from profiles.role (loaded by useAuth). There is no user_roles
+  // table; the old lookup 404'd, so isAdmin was always false.
+  const { role } = useAuth();
+  const isAdmin = role === 'admin' || role === 'finance';
 
   const { data: openPOs } = useQuery({
     queryKey: ["open-pos-for-grn"],
