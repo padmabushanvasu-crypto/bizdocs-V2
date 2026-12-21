@@ -959,6 +959,78 @@ export function buildStockRegisterWorkbook(
   return { workbook: wb, filename };
 }
 
+// ── Stock Register — Sub-assembly wise ──────────────────────────────────────
+// Groups stock rows under each sub-assembly using its direct BOM components
+// (bom_lines parent_item_id -> child_item_id). A component used by several
+// sub-assemblies appears under each. Stock figures are reused unchanged.
+export interface SubAssemblyStockGroup<T> {
+  label: string; // "<code> — <description>"
+  rows: T[];
+}
+
+export function groupStockBySubAssembly<
+  T extends { id: string; item_code?: string; description?: string; item_type?: string },
+>(
+  rows: T[],
+  bomLines: { parent_item_id: string; child_item_id: string }[],
+): SubAssemblyStockGroup<T>[] {
+  const byId = new Map<string, T>(rows.map((r) => [r.id, r]));
+  const childrenOf = new Map<string, Set<string>>();
+  for (const l of bomLines) {
+    if (!childrenOf.has(l.parent_item_id)) childrenOf.set(l.parent_item_id, new Set());
+    childrenOf.get(l.parent_item_id)!.add(l.child_item_id);
+  }
+  const groups: SubAssemblyStockGroup<T>[] = [];
+  const parents = rows
+    .filter((r) => r.item_type === "sub_assembly" && childrenOf.has(r.id))
+    .sort((a, b) => (a.item_code ?? "").localeCompare(b.item_code ?? ""));
+  for (const p of parents) {
+    const children = [...childrenOf.get(p.id)!]
+      .map((id) => byId.get(id))
+      .filter((c): c is T => !!c)
+      .sort((a, b) => (a.item_code ?? "").localeCompare(b.item_code ?? ""));
+    if (children.length === 0) continue;
+    groups.push({
+      label: p.description ? `${p.item_code ?? ""} — ${p.description}` : (p.item_code ?? ""),
+      rows: children,
+    });
+  }
+  return groups;
+}
+
+// One sheet, "Sub-assembly" column first, existing stock columns unchanged.
+// No grand total (a component can sit under several sub-assemblies).
+export function buildStockBySubAssemblyWorkbook(
+  groups: SubAssemblyStockGroup<StockStatusRowLike>[],
+  opts: { companyName: string },
+): { workbook: XLSX.WorkBook; filename: string } {
+  const flat = groups.flatMap((g) => g.rows);
+  const labels = groups.flatMap((g) => g.rows.map(() => g.label));
+  const base = buildStockRegisterWorkbook(flat, { companyName: opts.companyName, mode: "all" });
+  const src = base.workbook.Sheets[base.workbook.SheetNames[0]];
+  const aoa = XLSX.utils.sheet_to_json<any[]>(src, { header: 1, raw: true });
+  // Drop the base builder's footer totals row; rebuild with the new first column.
+  const body = aoa.slice(0, 1 + flat.length);
+  const out: any[][] = body.map((row, i) => [i === 0 ? "Sub-assembly" : labels[i - 1], ...row]);
+  const ws = XLSX.utils.aoa_to_sheet(out);
+  for (let r = 0; r < out.length; r++) {
+    const width = out[0].length;
+    for (let c = 0; c < width; c++) {
+      const dst: any = ws[XLSX.utils.encode_cell({ r, c })];
+      if (!dst) continue;
+      const from: any = src[XLSX.utils.encode_cell({ r, c: Math.max(c - 1, 0) })];
+      if (from?.s) dst.s = from.s;
+      if (c > 0 && from?.z) dst.z = from.z;
+    }
+  }
+  const srcCols: any[] = (src["!cols"] as any[]) ?? [];
+  ws["!cols"] = [{ wch: 36 }, ...srcCols];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "By Sub-assembly");
+  const filename = `stock-register_${slugifyCompanyName(opts.companyName)}_sub-assembly-wise_${nowStampLocal()}.xlsx`;
+  return { workbook: wb, filename };
+}
+
 // ── Enterprise report sheet (header block + styled table + totals + print) ──
 // Shared builder used by the store-receipt / store-acceptance exports. Lays out a
 // report-header block (company / title / filters / generated-at), a styled
