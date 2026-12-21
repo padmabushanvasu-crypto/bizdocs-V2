@@ -1,6 +1,39 @@
 import { describe, it, expect } from "vitest";
 import * as XLSX from "xlsx-js-style";
-import { buildStockRegisterWorkbook } from "./export-utils";
+import {
+  buildStockRegisterWorkbook,
+  buildStockBySubAssemblyWorkbook,
+  groupStockBySubAssembly,
+} from "./export-utils";
+
+describe("sub-assembly wise stock export", () => {
+  const mk = (id: string, code: string, type: string, free: number) => ({
+    id, item_code: code, description: code + " d", item_type: type, stock_free: free,
+  });
+  const rows = [
+    mk("s1", "SE", "sub_assembly", 0),
+    mk("s2", "AB", "sub_assembly", 0),
+    mk("c1", "C1", "component", 5),
+    mk("c2", "C2", "component", 7),
+  ];
+  const bom = [
+    { parent_item_id: "s1", child_item_id: "c1" },
+    { parent_item_id: "s1", child_item_id: "c2" },
+    { parent_item_id: "s2", child_item_id: "c1" },
+  ];
+  it("lists shared components under each sub-assembly, no grand total", () => {
+    const groups = groupStockBySubAssembly(rows, bom);
+    expect(groups.map((g) => g.rows.length)).toEqual([1, 2]);
+    const { workbook } = buildStockBySubAssemblyWorkbook(groups, { companyName: "T" });
+    const aoa = XLSX.utils.sheet_to_json<any[]>(workbook.Sheets[workbook.SheetNames[0]], { header: 1 });
+    expect(aoa.length).toBe(1 + 3);
+    expect(aoa[0][0]).toBe("Sub-assembly");
+    expect(aoa[0][1]).toBe("Item Code");
+    expect(aoa[1][0]).toContain("AB");
+    expect(aoa[1][1]).toBe("C1");
+    expect(aoa[3][0]).toContain("SE");
+  });
+});
 
 // Awaiting Next Process (Dec 2026) is its own column, never folded into
 // In Store or Closing Stock, and every row stays aligned with the header.
