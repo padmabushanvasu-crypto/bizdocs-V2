@@ -442,7 +442,7 @@ export default function Dashboard() {
         .in('status', ['issued', 'partially_returned']);
       const openDCIds = (openDCs ?? []).map((d: any) => d.id);
       const { data: dcLines } = openDCIds.length > 0
-        ? await (supabase as any).from('dc_line_items').select('item_id').in('item_id', itemIds).in('delivery_challan_id', openDCIds)
+        ? await (supabase as any).from('dc_line_items').select('item_id').in('item_id', itemIds).in('dc_id', openDCIds)
         : { data: [] };
       const itemsWithDC = new Set((dcLines ?? []).map((l: any) => l.item_id));
 

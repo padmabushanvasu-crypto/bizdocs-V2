@@ -53,6 +53,36 @@ describe("fetchGRNs filters", () => {
   });
 });
 
+describe("fetchGRNs line-item filters", () => {
+  it("leaves the plain list query unchanged when no line filter is set", async () => {
+    await fetchGRNs({ page: 1, pageSize: 25 });
+    expect(on("grns", "select")[0].args[0]).toBe("*");
+    expect(on("grns", "in")).toHaveLength(0);
+    expect(on("grn_line_items", "select")).toHaveLength(0);
+  });
+  it("filters by drawing number on the server, never as a long id list", async () => {
+    tableData.grn_line_items = Array.from({ length: 900 }, (_, i) => ({ grn_id: `g${i}` }));
+    await fetchGRNs({ drawingNumber: "12", page: 1, pageSize: 25 });
+    expect(on("grns", "select")[0].args[0]).toBe("*,dl_match:grn_line_items()");
+    expect(on("grns", "ilike")[0].args).toEqual(["dl_match.drawing_number", "%12%"]);
+    expect(on("grns", "eq").map((c) => c.args)).toContainEqual(["dl_match.company_id", "co-1"]);
+    expect(on("grns", "not")[0].args).toEqual(["dl_match", "is", null]);
+    expect(on("grns", "in")).toHaveLength(0);
+    expect(on("grn_line_items", "select")).toHaveLength(0);
+  });
+  it("uses a separate alias for the Non-Conforming pill", async () => {
+    await fetchGRNs({ drawingNumber: "12", hasNonConforming: true });
+    expect(on("grns", "select")[0].args[0]).toBe("*,dl_match:grn_line_items(),nc_match:grn_line_items()");
+    expect(on("grns", "gt")[0].args).toEqual(["nc_match.non_conforming_qty", 0]);
+    expect(on("grns", "not").map((c) => c.args)).toContainEqual(["nc_match", "is", null]);
+  });
+  it("ignores a drawing term that sanitizes to nothing", async () => {
+    await fetchGRNs({ drawingNumber: "()" });
+    expect(on("grns", "select")[0].args[0]).toBe("*");
+    expect(on("grns", "ilike")).toHaveLength(0);
+  });
+});
+
 describe("fetchDcGrnsForExport", () => {
   it("scopes to the company and dc_grn, applies filters, pages 1000, joins DC data", async () => {
     tableData.grns = [{ id: "g1", grn_number: "DCR-1", grn_date: "2026-10-02", linked_dc_id: "d1", linked_dc_number: "DC-7", vendor_name: "V", grn_stage: "closed", status: "verified", inward_sl_no: 4 }];
