@@ -1,0 +1,32 @@
+# Opens the live BizDocs in a browser after each production deployment (free, read only).
+# Sentinel reads the result before it says a fix is live. A pull request that changes the test runs it too.
+name: Sentinel smoke test
+
+on:
+  deployment_status:
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/sentinel/smoke.mjs', '.github/workflows/sentinel-smoke.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Smoke test
+    if: >-
+      github.event_name != 'deployment_status' ||
+      (github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm install --prefix "$RUNNER_TEMP/pw" --no-audit --no-fund --ignore-scripts playwright-core@1.57.0
+      - run: node .github/sentinel/smoke.mjs
+        env:
+          PW_DIR: ${{ runner.temp }}/pw
+          EXPECT_SHA: ${{ github.event_name == 'deployment_status' && github.event.deployment.sha || '' }}
+          SMOKE_EMAIL: ${{ github.event_name == 'deployment_status' && secrets.SMOKE_EMAIL || '' }}
+          SMOKE_PASSWORD: ${{ github.event_name == 'deployment_status' && secrets.SMOKE_PASSWORD || '' }}
