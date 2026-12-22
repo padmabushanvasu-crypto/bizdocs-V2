@@ -39,6 +39,8 @@ Sentry.init({
   dsn: import.meta.env.VITE_SENTRY_DSN,
   enabled: import.meta.env.PROD,
   environment: import.meta.env.MODE,
+  // The commit the page was built from (see vite.config.ts): shows which deployment introduced an error.
+  release: document.querySelector('meta[name="bizdocs-commit"]')?.getAttribute("content") || undefined,
   tracesSampleRate: 1.0,
   replaysSessionSampleRate: 0.1,
   replaysOnErrorSampleRate: 1.0,
