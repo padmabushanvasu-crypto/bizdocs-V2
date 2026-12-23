@@ -6,6 +6,7 @@ import { getNextDocNumber } from "@/lib/doc-number-utils";
 import { updateStockBucket } from "@/lib/items-api";
 import { STOCK_STATE } from "@/lib/stock-states";
 import { createNotification } from "@/lib/notifications-api";
+import { poLineConsumedQty } from "@/lib/po-receipt-consumption";
 
 /**
  * Look up an items row by drawing_revision, honestly. drawing_revision is NOT
@@ -2408,6 +2409,40 @@ export async function fetchPOReceiptSummary(
   }
 
   return summary;
+}
+
+/**
+ * Per PO line: units consumed by OTHER GRNs on the PO, using the database rule
+ * (store_confirmed ? store_confirmed_qty : accepted_quantity) − damaged_qty,
+ * floored at 0. Skips deleted, cancelled and draft GRNs and the current GRN.
+ * Throws on query errors (callers must not fall back to a looser value).
+ */
+export async function fetchPOConsumedQty(
+  poId: string,
+  excludeGrnId?: string | null,
+): Promise<Record<string, number>> {
+  let grnsQuery = (supabase as any)
+    .from('grns')
+    .select('id')
+    .eq('po_id', poId)
+    .not('status', 'in', '("deleted","cancelled","draft")');
+  if (excludeGrnId) grnsQuery = grnsQuery.neq('id', excludeGrnId);
+  const { data: grns, error: grnsErr } = await grnsQuery;
+  if (grnsErr) throw grnsErr;
+  const grnIds = (grns ?? []).map((g: any) => g.id);
+  const consumed: Record<string, number> = {};
+  if (grnIds.length === 0) return consumed;
+  const { data: items, error: itemsErr } = await (supabase as any)
+    .from('grn_line_items')
+    .select('po_line_item_id, store_confirmed, store_confirmed_qty, accepted_quantity, damaged_qty')
+    .in('grn_id', grnIds);
+  if (itemsErr) throw itemsErr;
+  for (const item of (items ?? []) as any[]) {
+    const key: string | null = item.po_line_item_id;
+    if (!key) continue;
+    consumed[key] = (consumed[key] ?? 0) + poLineConsumedQty(item);
+  }
+  return consumed;
 }
 
 /** Per-DC-line totals for the direct DCRecordReturn flow (does NOT go through

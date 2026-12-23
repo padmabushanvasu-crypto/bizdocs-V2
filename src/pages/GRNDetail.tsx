@@ -24,6 +24,7 @@ import {
   saveGRNScrapItems,
   fetchDCReceiptSummary,
   fetchPOReceiptSummary,
+  fetchPOConsumedQty,
   getDcLineReceipt,
   fetchDcWeldmentCandidates,
   receiveWeldmentFromDc,
@@ -155,6 +156,10 @@ interface S1Line {
   // to the frozen po_quantity/ordered_qty_2 snapshot with `??`.
   ordered_live?: number;
   ordered_2_live?: number | null;
+  // PO-GRN only: units of this PO line consumed by earlier GRNs under the DB
+  // rule (NC/rejected units excluded). Undefined until fetched (or if the
+  // fetch fails) — Pending then falls back to the stricter gross prev_received_live.
+  prev_consumed_live?: number;
 }
 
 // Derive the Stage 1 editable row buffer from a loaded GRN. Extracted so the
@@ -306,7 +311,7 @@ function parseJigsSent(val: string | string[] | null | undefined): string | null
 // "how much is left on this line" check uses this instead of the frozen
 // grn_line_items.pending_quantity snapshot, which never moves after a PO edit.
 function s1LivePending(l: S1Line): number {
-  return (l.ordered_live ?? l.po_quantity) - l.prev_received_live;
+  return (l.ordered_live ?? l.po_quantity) - (l.prev_consumed_live ?? l.prev_received_live);
 }
 
 // Is the current receipt closing out this line? Uses live pending (see
@@ -2525,6 +2530,18 @@ export default function GRNDetail() {
               ordered_2_live: e.ordered_2 ?? null,
             };
           }));
+          try {
+            const consumed = await fetchPOConsumedQty(g.po_id, id);
+            if (cancelled) return;
+            setS1Lines(prev => prev.map(l => {
+              const key = l.po_line_item_id;
+              if (!key) return l;
+              return { ...l, prev_consumed_live: consumed[key] ?? 0 };
+            }));
+          } catch (err) {
+            // Keep the stricter gross prev_received_live; never loosen silently.
+            console.error("Failed to load PO consumed quantities", err);
+          }
         } else if ((g.grn_type === 'dc_grn') && g.linked_dc_id) {
           const summary = await fetchDCReceiptSummary(g.linked_dc_id, id);
           if (cancelled) return;
@@ -4002,7 +4019,7 @@ export default function GRNDetail() {
                       const prevAcc = item.prev_accepted_live;
                       const thisReceived = item.received_qty;
                       const thisRejected = Number(nc.non_conforming_qty ?? 0);
-                      const pendingS2 = ordered - prevRcvd - thisReceived;
+                      const pendingS2 = ordered - (item.prev_consumed_live ?? prevRcvd) - thisReceived;
                       const overReceiptS2 = pendingS2 < 0;
                       return (
                         <div key={nc.lineItemId} className="flex flex-col gap-2 border-b border-amber-100 pb-3 last:border-b-0 last:pb-0">
