@@ -168,6 +168,8 @@ export const PARTIES_EXPORT_COLS: ExportColumn[] = [
   { key: "party_type", label: "Party Type" },
   { key: "name", label: "Company Name", width: 24 },
   { key: "contact_person", label: "Contact Person", width: 18 },
+  { key: "address_line1", label: "Address Line 1", width: 30 },
+  { key: "address_line2", label: "Address Line 2", width: 30 },
   { key: "city", label: "City" },
   { key: "state", label: "State", width: 18 },
   { key: "pin_code", label: "PIN" },
