@@ -552,7 +552,7 @@ export async function fetchAllGRNsForExport(
   const { data, error } = await (supabase as any)
     .from("grns")
     .select(
-      `*, line_items:grn_line_items(serial_number, description, drawing_number, ordered_qty, po_quantity, received_now, receiving_now, accepted_qty, accepted_quantity, rejected_qty, rejected_quantity, unit, store_confirmed_qty, ordered_qty_2, unit_2, received_now_2, accepted_qty_2)`
+      `*, line_items:grn_line_items(serial_number, description, drawing_number, ordered_qty, po_quantity, received_now, received_qty, receiving_now, accepted_qty, accepted_quantity, rejected_qty, rejected_quantity, unit, store_confirmed_qty, ordered_qty_2, unit_2, received_now_2, accepted_qty_2)`
     )
     .eq("company_id", companyId)
     .not("status", "in", "(deleted,cancelled)")
