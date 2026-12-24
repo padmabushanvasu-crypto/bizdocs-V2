@@ -7,7 +7,8 @@ vi.mock("xlsx-js-style", async () => {
   const writeFile = (wb: any, filename: string) => {
     written.push({ wb, filename });
   };
-  return { ...actual, default: { ...actual.default, writeFile }, writeFile };
+  const real: any = actual.default ?? actual;
+  return { ...real, ...actual, utils: actual.utils ?? real.utils, default: { ...real, writeFile }, writeFile };
 });
 
 import * as XLSX from "xlsx-js-style";
