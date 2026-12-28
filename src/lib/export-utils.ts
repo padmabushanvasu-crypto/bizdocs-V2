@@ -665,6 +665,7 @@ interface StockStatusRowLike {
   item_type?: string;
   unit?: string;
   standard_cost?: number | null;
+  unit_cost?: number | null;
   stock_free?: number | null;
   stock_in_process?: number | null;
   stock_awaiting_process?: number | null;
@@ -714,7 +715,7 @@ export function buildStockRegisterWorkbook(
     "Description",                // 2
     "Type",                       // 3
     "UOM",                        // 4
-    "Standard Cost (₹)",          // 5
+    "Unit Cost (₹)",              // 5  (BOM roll-up for sub-assembly / FG, else standard cost)
     "Stock — In Store",           // 6
     "Stock — Awaiting Next Process (not in Store)", // 6b
     "Stock — At Vendor",          // 7
@@ -778,7 +779,7 @@ export function buildStockRegisterWorkbook(
       desc:    r.description ?? "",
       type:    humanize(r.item_type ?? ""),
       uom:     r.unit ?? "",
-      std:     Number(r.standard_cost ?? 0),
+      std:     Number(r.unit_cost ?? r.standard_cost ?? 0),
       s_free, s_await, s_proc, s_grn, s_sa, s_fgwip, s_fgr,
       // Closing stock = free stock only (matches the Stock Register page). The
       // other buckets stay in their own columns; none count toward closing stock.
@@ -1218,7 +1219,7 @@ export interface StockPeriodSheetInput {
     outward: number;
     adjustment: number;
     closing: number;
-    /** items.standard_cost; only read when includeValues is true. */
+    /** Unit cost (BOM roll-up for sub-assembly / FG, else items.standard_cost); only read when includeValues is true. */
     standard_cost?: number;
   }>;
   /** Add Standard Cost + Opening/Inward/Outward/Adjustment/Closing value columns. */
@@ -1249,7 +1250,7 @@ function buildStockPeriodSheet(
     "S.No", "Item Code", "Drawing No", "Description", "Type", "UOM",
     "Opening", "Inward", "Outward", "Adjustment", "Closing",
     ...(withValues
-      ? ["Standard Cost (₹)", "Opening Value (₹)", "Inward Value (₹)", "Outward Value (₹)", "Adjustment Value (₹)", "Closing Value (₹)"]
+      ? ["Unit Cost (₹)", "Opening Value (₹)", "Inward Value (₹)", "Outward Value (₹)", "Adjustment Value (₹)", "Closing Value (₹)"]
       : []),
   ];
   const ncols = headers.length;

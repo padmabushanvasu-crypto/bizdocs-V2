@@ -133,6 +133,12 @@ export interface StockStatusRow {
   // fetchStockStatus so the page and any export read from one source.
   // The AWO-derived fields below are intentionally excluded — costs
   // reflect the 5 physical buckets.
+  // Unit cost the row is valued at: BOM roll-up for sub-assembly / FG
+  // (unit_cost_source 'bom_rollup' | 'standard_cost' | 'unpriced' | 'error'),
+  // items.standard_cost for every other type. unpriced_parts > 0 = partial.
+  unit_cost: number;
+  unit_cost_source: string;
+  unpriced_parts: number;
   cost_free: number;
   cost_in_process: number;
   cost_awaiting_process: number;
@@ -391,6 +397,67 @@ export async function fetchStockPendingVerification(companyId: string): Promise<
   return (data ?? []) as StockPendingVerification[];
 }
 
+// ── BOM roll-up cost (Dec 2026) ───────────────────────────────────────────
+// Sub-assemblies and finished goods are valued at the sum of their BOM, all
+// levels down (rpc_item_rolled_costs → _item_rolled_cost). Every other type
+// keeps items.standard_cost. The roll-up maths lives only in the database.
+export const ROLLED_COST_TYPES = new Set(["sub_assembly", "finished_good"]);
+
+export interface RolledCost {
+  unit_cost: number;
+  unpriced_parts: number;
+  cost_source: string; // 'bom_rollup' | 'standard_cost' | 'unpriced'
+}
+
+// The generated Supabase types predate these RPCs; call them through a narrow shape.
+type RpcResult<T> = Promise<{ data: T[] | null; error: { message?: string } | null }>;
+const rpcCall = <T>(fn: string, args?: Record<string, unknown>): RpcResult<T> => {
+  const client = supabase as unknown as { rpc: (f: string, a?: Record<string, unknown>) => RpcResult<T> };
+  return args === undefined ? client.rpc(fn) : client.rpc(fn, args);
+};
+
+interface RolledCostRow { item_id: string; unit_cost: number | string | null; unpriced_parts: number | null; cost_source: string | null }
+
+export async function fetchRolledCostMap(): Promise<Map<string, RolledCost>> {
+  const { data, error } = await rpcCall<RolledCostRow>("rpc_item_rolled_costs");
+  if (error) throw new Error(error.message ?? "rpc_item_rolled_costs failed");
+  const map = new Map<string, RolledCost>();
+  for (const r of data ?? []) {
+    map.set(r.item_id, {
+      unit_cost: Number(r.unit_cost ?? 0) || 0,
+      unpriced_parts: Number(r.unpriced_parts ?? 0) || 0,
+      cost_source: String(r.cost_source ?? ""),
+    });
+  }
+  return map;
+}
+
+/** Unit cost a register values an item at. Sub-assembly / FG → BOM roll-up; others → standard_cost. */
+export function effectiveUnitCost(
+  itemType: string | null | undefined,
+  standardCost: number | null | undefined,
+  rolled: RolledCost | undefined,
+): { unit_cost: number; unit_cost_source: string; unpriced_parts: number } {
+  if (ROLLED_COST_TYPES.has(String(itemType ?? "")) && rolled) {
+    return { unit_cost: rolled.unit_cost, unit_cost_source: rolled.cost_source, unpriced_parts: rolled.unpriced_parts };
+  }
+  return { unit_cost: Number(standardCost ?? 0) || 0, unit_cost_source: "standard_cost", unpriced_parts: 0 };
+}
+
+export interface UnpricedPart {
+  part_item_id: string;
+  item_code: string;
+  description: string | null;
+  qty_per_unit: number;
+  via_item_code: string | null;
+}
+
+export async function fetchUnpricedParts(itemId: string): Promise<UnpricedPart[]> {
+  const { data, error } = await rpcCall<UnpricedPart>("rpc_item_unpriced_parts", { p_item_id: itemId });
+  if (error) throw new Error(error.message ?? "rpc_item_unpriced_parts failed");
+  return (data ?? []).map((r) => ({ ...r, qty_per_unit: Number(r.qty_per_unit ?? 0) }));
+}
+
 export async function fetchStockStatus() {
   // Query items table directly so stock_alert_level is always available.
   // The stock_status view may not expose this column.
@@ -506,6 +573,18 @@ export async function fetchStockStatus() {
     console.error("[fetchStockStatus] GRN-held query error:", ghError);
   }
 
+  // BOM roll-up cost for sub-assemblies / FG. If it cannot load, those rows are
+  // marked cost_source 'error' (value 0) and the page says so — never a silent
+  // fall-back to standard_cost.
+  let rolledMap: Map<string, RolledCost> | null = null;
+  let rolledError: string | null = null;
+  try {
+    rolledMap = await fetchRolledCostMap();
+  } catch (e) {
+    rolledError = e instanceof Error ? e.message : "rolled cost failed";
+    console.error("[fetchStockStatus] rolled cost error:", e);
+  }
+
   // Compute stock_status and effective_min_stock client-side (same logic as the view)
   const rows = itemRows.map((item: any) => {
     // Use || not ?? so that a stored value of 0 is treated as "not set"
@@ -514,8 +593,13 @@ export async function fetchStockStatus() {
     let stock_status: "green" | "amber" | "red" = "green";
     if (item.current_stock <= 0) stock_status = "red";
     else if (effectiveMin > 0 && item.current_stock <= effectiveMin) stock_status = "amber";
-    // Per-bucket stock value (qty × standard_cost) — physical buckets only.
-    const cost = Number(item.standard_cost ?? 0);
+    // Per-bucket stock value (qty × unit cost) — physical buckets only.
+    // Unit cost: BOM roll-up for sub-assembly / FG, standard_cost otherwise.
+    const isRolled = ROLLED_COST_TYPES.has(String(item.item_type ?? ""));
+    const eff = isRolled && rolledError
+      ? { unit_cost: 0, unit_cost_source: "error", unpriced_parts: 0 }
+      : effectiveUnitCost(item.item_type, item.standard_cost, rolledMap?.get(item.id));
+    const cost = eff.unit_cost;
     const held = grnHeldMap.get(item.id);
     const stock_on_grn = held?.held_qty ?? 0;
     const stock_in_process_ledger = Number(item.stock_in_process ?? 0);
@@ -550,6 +634,9 @@ export async function fetchStockStatus() {
       cost_in_fg_wip,
       cost_in_fg_ready,
       cost_total,
+      unit_cost: eff.unit_cost,
+      unit_cost_source: eff.unit_cost_source,
+      unpriced_parts: eff.unpriced_parts,
       wip_qty: wipQtyMap.get(item.id) ?? 0,
       queued_qty: queuedQtyMap.get(item.id) ?? 0,
       queued_for_other_builds_qty: queuedForOtherBuildsMap.get(item.id) ?? 0,
@@ -1273,6 +1360,9 @@ export async function fetchStockRegisterPeriod(
   opts: { includeZeroRows?: boolean } = {},
 ): Promise<StockPeriodRow[]> {
   const costs = await fetchStandardCostMap();
+  // Same unit cost as the live register: BOM roll-up for sub-assembly / FG.
+  // Fails loud — a period valuation must not quietly mix two cost rules.
+  const rolled = await fetchRolledCostMap();
   const all: StockPeriodRow[] = [];
   for (let page = 0; ; page++) {
     if (page >= STOCK_PERIOD_MAX_PAGES) {
@@ -1301,7 +1391,7 @@ export async function fetchStockRegisterPeriod(
         outward: periodNum(r.outward, "outward", code),
         adjustment: periodNum(r.adjustment, "adjustment", code),
         closing: periodNum(r.closing, "closing", code),
-        standard_cost: costs.get(r.item_id) ?? 0,
+        standard_cost: effectiveUnitCost(r.item_type, costs.get(r.item_id) ?? 0, rolled.get(r.item_id)).unit_cost,
       });
     }
     if (rows.length < STOCK_PERIOD_PAGE) break;
