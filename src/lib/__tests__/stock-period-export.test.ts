@@ -53,7 +53,7 @@ describe("buildStockPeriodWorkbook — values", () => {
   const aoa = XLSX.utils.sheet_to_json<any[]>(mk(true).Sheets["In Store"], { header: 1, blankrows: true });
 
   it("adds cost and value columns", () => {
-    expect(aoa[5].slice(11)).toEqual(["Standard Cost (₹)", "Opening Value (₹)", "Inward Value (₹)", "Outward Value (₹)", "Adjustment Value (₹)", "Closing Value (₹)"]);
+    expect(aoa[5].slice(11)).toEqual(["Unit Cost (₹)", "Opening Value (₹)", "Inward Value (₹)", "Outward Value (₹)", "Adjustment Value (₹)", "Closing Value (₹)"]);
     expect(aoa[6].slice(11)).toEqual([12.5, 125, 62.5, 37.5, -12.5, 137.5]);
   });
   it("totals sum full-precision values and flags unpriced items", () => {

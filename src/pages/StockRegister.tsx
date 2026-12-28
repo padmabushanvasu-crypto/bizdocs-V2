@@ -17,7 +17,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useRoleAccess } from "@/hooks/useRoleAccess";
 import { StockStatusBadge } from "@/components/StockStatusBadge";
-import { fetchStockStatus, fetchStockMovements, fetchStockRegisterPeriod, type StockStatusRow, type StockMovement } from "@/lib/items-api";
+import { fetchStockStatus, fetchStockMovements, fetchStockRegisterPeriod, fetchUnpricedParts, type StockStatusRow, type StockMovement } from "@/lib/items-api";
 import { fetchPendingQCGRNs } from "@/lib/grn-api";
 import { fetchCompanySettings } from "@/lib/settings-api";
 import { formatCurrency, formatNumber } from "@/lib/gst-utils";
@@ -358,6 +358,14 @@ function StockRegisterInner() {
     enabled: !!selectedItem?.id && ledgerOpen,
   });
 
+  // Parts with no cost under the selected sub-assembly / FG (the "partial" list).
+  const { data: unpricedParts = [], isLoading: unpricedLoading, error: unpricedError } = useQuery({
+    queryKey: ["unpriced-parts", selectedItem?.id],
+    queryFn: () => fetchUnpricedParts(selectedItem!.id),
+    enabled: !hideCosts && !!selectedItem?.id && ledgerOpen && (selectedItem?.unpriced_parts ?? 0) > 0,
+  });
+  const rolledCostFailed = !hideCosts && rows.some((r) => r.unit_cost_source === "error");
+
   const { data: pendingQCGrns = [] } = useQuery({
     queryKey: ['pending-qc-grns'],
     queryFn: fetchPendingQCGRNs,
@@ -529,6 +537,12 @@ function StockRegisterInner() {
           Real-time view of all inventory across store, vendors, and production
         </p>
       </div>
+
+      {rolledCostFailed && (
+        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          Sub-assembly and finished-good costs could not be loaded from their BOM, so their Stock Value shows ₹0. Refresh the page; if it stays, report it.
+        </div>
+      )}
 
       {/* ── Stat chips ─────────────────────────────────────────────────────── */}
       <div className="flex flex-wrap gap-2">
@@ -926,6 +940,18 @@ function StockRegisterInner() {
                           <span className="text-sm font-mono tabular-nums font-semibold text-slate-800">
                             {formatCurrency(row.cost_total)}
                           </span>
+                          {row.unpriced_parts > 0 && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className="ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-700 align-middle">
+                                  partial
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                {row.unpriced_parts} BOM part{row.unpriced_parts === 1 ? "" : "s"} have no cost. Open the item to see them.
+                              </TooltipContent>
+                            </Tooltip>
+                          )}
                         </td>
                       )}
 
@@ -1237,6 +1263,34 @@ function StockRegisterInner() {
                     <span className="text-slate-700 font-semibold pt-0.5 border-t border-slate-200">Total</span>
                     <span className="text-right font-mono tabular-nums font-semibold text-slate-800 pt-0.5 border-t border-slate-200">{formatCurrency(selectedItem.cost_total)}</span>
                   </div>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Unit cost {formatCurrency(selectedItem.unit_cost)}
+                    {selectedItem.unit_cost_source === "bom_rollup" && " · from BOM"}
+                    {selectedItem.unit_cost_source === "unpriced" && " · no cost"}
+                    {selectedItem.unit_cost_source === "error" && " · could not load"}
+                  </p>
+                  {selectedItem.unpriced_parts > 0 && (
+                    <div className="mt-1.5 rounded border border-amber-200 bg-amber-50 px-2 py-1.5">
+                      <p className="text-[11px] font-semibold text-amber-700">
+                        Partial: {selectedItem.unpriced_parts} BOM part{selectedItem.unpriced_parts === 1 ? "" : "s"} have no cost
+                      </p>
+                      {unpricedLoading && <p className="text-[11px] text-slate-500">Loading…</p>}
+                      {unpricedError && <p className="text-[11px] text-red-600">{(unpricedError as Error).message}</p>}
+                      {unpricedParts.length > 0 && (
+                        <ul className="mt-1 max-h-40 overflow-y-auto text-[11px] text-slate-600 space-y-0.5">
+                          {unpricedParts.map((p) => (
+                            <li key={p.part_item_id} className="flex justify-between gap-2">
+                              <span className="truncate">
+                                <span className="font-mono">{p.item_code}</span>
+                                {p.via_item_code && <span className="text-slate-400"> · in {p.via_item_code}</span>}
+                              </span>
+                              <span className="font-mono tabular-nums shrink-0">{formatNumber(p.qty_per_unit)}/unit</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
               {(() => {
