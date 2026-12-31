@@ -48,7 +48,11 @@ export const BOM_PARENT_LABEL: Record<BomParentType, string> = {
 const BOM_PAGE = 1000;
 const BOM_MAX_PAGES = 50;
 
-/** Sub-assemblies and finished goods that have BOM lines, with those lines. */
+/**
+ * Active sub-assemblies and finished goods that have BOM lines, with those lines.
+ * A retired parent keeps its BOM lines for history, so it must be excluded here
+ * or its old recipe still prints as a group (BD-0017).
+ */
 export async function fetchBomStructure(): Promise<BomStructure> {
   const companyId = await getCompanyId();
   if (!companyId) throw new Error("Could not read your company. Sign in again and retry.");
@@ -75,6 +79,7 @@ export async function fetchBomStructure(): Promise<BomStructure> {
     .from("items")
     .select("id, item_code, description, item_type")
     .eq("company_id", companyId)
+    .eq("status", "active")
     .in("item_type", ["sub_assembly", "finished_good"])
     .order("item_code", { ascending: true })
     .range(0, BOM_PAGE - 1);
