@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import * as XLSX from "xlsx-js-style";
-import { buildStockPeriodWorkbook } from "@/lib/export-utils";
+import { buildStockPeriodWorkbook, buildStockTotalHeldWorkbook, TOTAL_HELD_FORMULA } from "@/lib/export-utils";
 import { validatePeriod } from "@/components/StockPeriodExportModal";
 
 const row = (o: Partial<Record<string, any>> = {}) => ({
@@ -74,4 +74,73 @@ describe("validatePeriod", () => {
   it("requires both dates", () => expect(validatePeriod("", "2026-10-07", "2026-10-07")).toMatch(/required/));
   it("rejects from > to", () => expect(validatePeriod("2026-10-08", "2026-10-07", "2026-10-09")).toMatch(/on or before/));
   it("rejects a future To", () => expect(validatePeriod("2026-10-01", "2026-10-08", "2026-10-07")).toMatch(/future/));
+});
+
+// ── Total stock held (bank view) ────────────────────────────────────────────────
+
+const held = (o: Partial<Record<string, any>> = {}) => ({
+  item_code: "A-1", drawing_number: "D-1", description: "Gear", item_type: "component", unit: "NOS",
+  opening: 100, purchased: 50, produced: 0, consumed: 70, despatched: 0, scrapped: 2, adjustment: -3, closing: 75,
+  closing_store: 40, closing_at_vendor: 20, closing_awaiting: 5, closing_wip: 10, closing_fg_ready: 0, ...o,
+});
+
+describe("buildStockTotalHeldWorkbook", () => {
+  const rows = [held({ standard_cost: 2 }), held({ item_code: "B-2", opening: 1, purchased: 0, consumed: 0, scrapped: 0, adjustment: 0, closing: 1, closing_store: -9, closing_at_vendor: 0, closing_awaiting: 0, closing_wip: 10, standard_cost: 0 })];
+  const { workbook, filename } = buildStockTotalHeldWorkbook(
+    { title: "Stock Register — Total stock held", rows, includeValues: true },
+    { companyName: "Acme Works Pvt", from: "2026-11-01", to: "2026-11-30", generatedAt: "x" },
+  );
+  const aoa = XLSX.utils.sheet_to_json<any[]>(workbook.Sheets["Total Held"], { header: 1, blankrows: true });
+
+  it("names the file and the single sheet", () => {
+    expect(filename).toBe("Stock-Total-Held_acme-works-pvt_2026-11-01_to_2026-11-30.xlsx");
+    expect(workbook.SheetNames).toEqual(["Total Held"]);
+  });
+  it("states the formula under the period lines", () => {
+    expect(aoa[1][0]).toBe("Stock Register — Total stock held");
+    expect(aoa[2][0]).toBe("Period: 01-Nov-2026 to 30-Nov-2026");
+    expect(aoa[4][0]).toBe(TOTAL_HELD_FORMULA);
+  });
+  it("writes the flow and where-it-is columns, then values", () => {
+    expect(aoa[6]).toEqual([
+      "S.No", "Item Code", "Drawing No", "Description", "Type", "UOM",
+      "Opening", "Purchased", "Produced", "Consumed", "Despatched", "Scrapped", "Adjustment", "Closing",
+      "In Store", "At Vendor", "Awaiting Process", "WIP", "FG Ready",
+      "Standard Cost (₹)", "Opening Value (₹)", "Closing Value (₹)",
+    ]);
+    expect(aoa[7].slice(6)).toEqual([100, 50, 0, 70, 0, 2, -3, 75, 40, 20, 5, 10, 0, 2, 200, 150]);
+  });
+  it("shows negatives as given and totals at full precision", () => {
+    expect(aoa[8][14]).toBe(-9);
+    const t = aoa[9];
+    expect(t[1]).toBe("TOTAL");
+    expect(t[6]).toBe(101);
+    expect(t[13]).toBe(76);
+    expect(t[14]).toBe(31);
+    expect(t[21]).toBe(150);
+  });
+  it("says it is not Closing Stock and flags unpriced items", () => {
+    const foot = aoa[11][0] as string;
+    expect(foot).toContain("not Closing Stock");
+    expect(foot).toContain("1 item(s) with stock/movement have no standard cost");
+  });
+  it("omits value columns for cost-hidden roles", () => {
+    const wb = buildStockTotalHeldWorkbook(
+      { title: "T", rows, includeValues: false },
+      { companyName: "Acme", from: "2026-11-01", to: "2026-11-30", generatedAt: "x" },
+    ).workbook;
+    const a = XLSX.utils.sheet_to_json<any[]>(wb.Sheets["Total Held"], { header: 1, blankrows: true });
+    expect(a[6]).toHaveLength(19);
+    expect(a[6][18]).toBe("FG Ready");
+  });
+  it("adds the parent column and drops the TOTAL row when grouped", () => {
+    const wb = buildStockTotalHeldWorkbook(
+      { title: "T", rows, group: { columnTitle: "Sub-assembly", labels: ["SA-1", "SA-1"] } },
+      { companyName: "Acme", from: "2026-11-01", to: "2026-11-30", generatedAt: "x" },
+    ).workbook;
+    const a = XLSX.utils.sheet_to_json<any[]>(wb.Sheets["Total Held"], { header: 1, blankrows: true });
+    expect(a[6][0]).toBe("Sub-assembly");
+    expect(a[7][0]).toBe("SA-1");
+    expect(a.some((r) => r?.includes?.("TOTAL"))).toBe(false);
+  });
 });
