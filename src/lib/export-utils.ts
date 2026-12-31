@@ -1387,6 +1387,60 @@ export function buildStockPeriodWorkbook(
   return { workbook: wb, filename };
 }
 
+// ── Reorder Alerts — grouped by sub-assembly (BD-0016) ────────────────────────
+
+export interface ReorderGroupedExportRow {
+  group: string;
+  item_code: string;
+  item_name: string;
+  type: string;
+  category: string;
+  severity: string;
+  used_in: number;
+  current_stock: number;
+  min_stock: number;
+  aimed_qty: number;
+  shortage: number;
+  suggested_order: number;
+  on_order: number;
+  status: string;
+  po_no: string;
+  /** Set on repeat rows: the parent whose row carries Shortage and Suggested Reorder. */
+  see_parent: string | null;
+}
+
+/** No totals row: Current Stock and On Order repeat under every parent. */
+export function buildReorderGroupedWorkbook(
+  rows: ReorderGroupedExportRow[],
+  opts: { companyName: string; generatedAt: string; filters: string; date: string },
+): { workbook: XLSX.WorkBook; filename: string } {
+  const headers = [
+    "Sub-assembly", "S.No", "Item Code", "Item Name", "Type", "Category", "Severity",
+    "Used In (sub-assemblies)", "Current Stock", "Min Stock", "Aimed Qty",
+    "Shortage", "Suggested Reorder", "On Order", "Status", "PO No.",
+  ];
+  const dataRows: (string | number)[][] = rows.map((r, i) => {
+    const see = r.see_parent === null ? null : `See ${r.see_parent}`;
+    return [
+      r.group, i + 1, r.item_code, r.item_name, r.type, r.category, r.severity, r.used_in,
+      r.current_stock, r.min_stock, r.aimed_qty,
+      see ?? r.shortage, see ?? r.suggested_order, r.on_order, r.status, r.po_no,
+    ];
+  });
+  const numFmtByCol: Record<number, string> = {};
+  for (const c of [7, 8, 9, 10, 11, 12, 13]) numFmtByCol[c] = PERIOD_QTY_FMT;
+  const workbook = buildReportWorkbook({
+    sheetName: "Reorder by Sub-assembly",
+    title: "Reorder Alerts — Grouped by Sub-assembly",
+    companyName: opts.companyName,
+    generatedAt: opts.generatedAt,
+    filters: `${opts.filters} · An item used in several sub-assemblies is listed under each; its Shortage and Suggested Reorder are for the whole item and shown once, on its first row. No grand total.`,
+    headers, dataRows, numFmtByCol,
+    colWidths: [36, 6, 18, 36, 16, 18, 16, 24, 14, 12, 12, 30, 30, 14, 20, 24],
+  });
+  return { workbook, filename: `Reorder_Sub-Assembly_Wise_${opts.date}.xlsx` };
+}
+
 // ── Stock Register — Total stock held (bank view, Dec 2026) ─────────────────────
 // One sheet from rpc_stock_register_total_held rows. Display only: the figures are
 // the RPC's own; this sums them for the TOTAL row and multiplies by standard cost
