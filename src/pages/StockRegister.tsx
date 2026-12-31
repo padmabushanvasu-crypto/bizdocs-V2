@@ -17,11 +17,11 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useRoleAccess } from "@/hooks/useRoleAccess";
 import { StockStatusBadge } from "@/components/StockStatusBadge";
-import { fetchStockStatus, fetchStockMovements, fetchStockRegisterPeriod, type StockStatusRow, type StockMovement } from "@/lib/items-api";
+import { fetchStockStatus, fetchStockMovements, fetchStockRegisterPeriod, fetchStockRegisterTotalHeld, type StockStatusRow, type StockMovement } from "@/lib/items-api";
 import { fetchPendingQCGRNs } from "@/lib/grn-api";
 import { fetchCompanySettings } from "@/lib/settings-api";
 import { formatCurrency, formatNumber } from "@/lib/gst-utils";
-import { buildStockRegisterWorkbook, buildStockPeriodWorkbook, downloadWorkbook } from "@/lib/export-utils";
+import { buildStockRegisterWorkbook, buildStockPeriodWorkbook, buildStockTotalHeldWorkbook, downloadWorkbook } from "@/lib/export-utils";
 import { applyPeriodScope, fetchBomStructure, scopeSuffix, BOM_PARENT_LABEL } from "@/lib/stock-period-scope";
 import { nowStampIST } from "@/lib/date-ist";
 import { StockPeriodExportModal, type StockPeriodExportOptions } from "@/components/StockPeriodExportModal";
@@ -315,6 +315,27 @@ function StockRegisterInner() {
       const bom = scope.kind === "bom" ? await fetchBomStructure() : undefined;
       const suffix = scopeSuffix(scope, bom);
       const includeValues = !hideCosts;
+      if (opts.register === "total_held") {
+        // Bank view: a separate report from Closing Stock (Store only). Figures are
+        // the RPC's own; the scope only picks and orders rows.
+        const held = await fetchStockRegisterTotalHeld(from, to, { includeZeroRows });
+        const scoped = applyPeriodScope(held, scope, bom);
+        const { workbook, filename } = buildStockTotalHeldWorkbook(
+          {
+            title: "Stock Register — Total stock held" + suffix.title,
+            rows: scoped.rows,
+            includeValues,
+            ...(scoped.groupLabels && scope.kind === "bom"
+              ? { group: { columnTitle: BOM_PARENT_LABEL[scope.parentType], labels: scoped.groupLabels } }
+              : {}),
+          },
+          { companyName, from, to, generatedAt: nowStampIST(), fileSuffix: suffix.file },
+        );
+        downloadWorkbook(workbook, filename);
+        setPeriodModalOpen(false);
+        toast({ title: `Exported ${scoped.rows.length} Total Held rows to ${filename}` });
+        return;
+      }
       // Same figures as before; the scope only picks and orders rows (display-only).
       const sheetFor = (sheetName: string, title: string, rows: Awaited<ReturnType<typeof fetchStockRegisterPeriod>>) => {
         const scoped = applyPeriodScope(rows, scope, bom);

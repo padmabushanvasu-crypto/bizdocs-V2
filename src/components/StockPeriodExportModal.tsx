@@ -23,7 +23,16 @@ import {
   type PeriodScope,
 } from "@/lib/stock-period-scope";
 
+/**
+ * Which register to export. "store" is Closing Stock (Store only, plus the optional
+ * At Vendor sheet) — the default, as before. "total_held" is the bank view: stock
+ * held until despatched, from rpc_stock_register_total_held (a separate report,
+ * never Closing Stock).
+ */
+export type StockPeriodRegister = "store" | "total_held";
+
 export interface StockPeriodExportOptions {
+  register: StockPeriodRegister;
   from: string;
   to: string;
   includeAtVendor: boolean;
@@ -59,6 +68,7 @@ export function validatePeriod(from: string, to: string, today: string): string 
 }
 
 export function StockPeriodExportModal({ open, onClose, isExporting, onExport }: Props) {
+  const [register, setRegister] = useState<StockPeriodRegister>("store");
   const [from, setFrom] = useState(monthStartIST());
   const [to, setTo] = useState(todayIST());
   const [month, setMonth] = useState("");
@@ -80,6 +90,7 @@ export function StockPeriodExportModal({ open, onClose, isExporting, onExport }:
   // Fresh defaults on every open so a previous export's selections don't carry over.
   useEffect(() => {
     if (open) {
+      setRegister("store");
       setFrom(monthStartIST());
       setTo(todayIST());
       setMonth("");
@@ -127,6 +138,24 @@ export function StockPeriodExportModal({ open, onClose, isExporting, onExport }:
         </DialogHeader>
 
         <div className="space-y-4 py-2">
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium text-slate-700">Register</Label>
+            <Select value={register} onValueChange={(v) => setRegister(v as StockPeriodRegister)} disabled={isExporting}>
+              <SelectTrigger className="h-9 text-sm" aria-label="Register"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="store">In Store (closing stock)</SelectItem>
+                <SelectItem value="total_held">Total stock held (until despatch)</SelectItem>
+              </SelectContent>
+            </Select>
+            {register === "total_held" && (
+              <p className="text-xs text-slate-500">
+                Counts stock in Store, at vendors, awaiting process, in WIP and FG ready, until it is
+                despatched, consumed or scrapped. Opening + Purchased + Produced − Consumed − Despatched
+                − Scrapped ± Adjustment = Closing.
+              </p>
+            )}
+          </div>
+
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" size="sm" disabled={isExporting} onClick={() => preset("this")}>
               This month
@@ -234,14 +263,16 @@ export function StockPeriodExportModal({ open, onClose, isExporting, onExport }:
             </div>
           )}
 
-          <label className="flex items-center gap-2 cursor-pointer select-none">
-            <Checkbox
-              checked={includeAtVendor}
-              onCheckedChange={(v) => setIncludeAtVendor(v === true)}
-              disabled={isExporting}
-            />
-            <span className="text-sm text-slate-700">Include At Vendor sheet</span>
-          </label>
+          {register === "store" && (
+            <label className="flex items-center gap-2 cursor-pointer select-none">
+              <Checkbox
+                checked={includeAtVendor}
+                onCheckedChange={(v) => setIncludeAtVendor(v === true)}
+                disabled={isExporting}
+              />
+              <span className="text-sm text-slate-700">Include At Vendor sheet</span>
+            </label>
+          )}
           <label className="flex items-center gap-2 cursor-pointer select-none">
             <Checkbox
               checked={includeZeroRows}
@@ -273,7 +304,16 @@ export function StockPeriodExportModal({ open, onClose, isExporting, onExport }:
           <Button
             type="button"
             disabled={isExporting || error !== null || (isBom && (bomLoading || !!bomError))}
-            onClick={() => onExport({ from, to, includeAtVendor, includeZeroRows, scope: buildScope(scopeKind, itemType, parentId) })}
+            onClick={() =>
+              onExport({
+                register,
+                from,
+                to,
+                includeAtVendor: register === "store" && includeAtVendor,
+                includeZeroRows,
+                scope: buildScope(scopeKind, itemType, parentId),
+              })
+            }
           >
             <Download className="h-4 w-4 mr-1" />
             {isExporting ? "Generating…" : "Export"}
