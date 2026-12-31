@@ -1314,3 +1314,94 @@ export async function fetchStockRegisterPeriod(
     return opts.includeZeroRows ? true : !zero;
   });
 }
+
+// ── Stock Register — Total stock held (bank view, Dec 2026) ──────────────────────
+// Backed by rpc_stock_register_total_held: everything still held until it is
+// despatched, consumed or scrapped — Store, At vendor, Awaiting process, WIP and
+// FG ready added up. A separate report, never Closing Stock (which stays Store
+// only, STOCK_REGISTER_STANDARDS §1). The RPC derives every figure from the ledger;
+// this layer only pages, coerces and filters, it never recomputes.
+
+export interface StockTotalHeldRow {
+  item_id: string;
+  item_code: string;
+  drawing_number: string | null;
+  description: string;
+  item_type: string;
+  unit: string;
+  item_status: string;
+  opening: number;
+  purchased: number;
+  produced: number;
+  consumed: number;
+  despatched: number;
+  scrapped: number;
+  adjustment: number;
+  closing: number;
+  closing_store: number;
+  closing_at_vendor: number;
+  closing_awaiting: number;
+  closing_wip: number;
+  closing_fg_ready: number;
+  /** items.standard_cost — the same rate the live register values stock at. */
+  standard_cost: number;
+}
+
+export const TOTAL_HELD_NUMBERS = [
+  "opening", "purchased", "produced", "consumed", "despatched", "scrapped", "adjustment", "closing",
+  "closing_store", "closing_at_vendor", "closing_awaiting", "closing_wip", "closing_fg_ready",
+] as const;
+
+export const isZeroTotalHeldRow = (r: StockTotalHeldRow) => TOTAL_HELD_NUMBERS.every((k) => r[k] === 0);
+
+export async function fetchStockRegisterTotalHeld(
+  from: string,
+  to: string,
+  opts: { includeZeroRows?: boolean } = {},
+): Promise<StockTotalHeldRow[]> {
+  const costs = await fetchStandardCostMap();
+  const all: StockTotalHeldRow[] = [];
+  for (let page = 0; ; page++) {
+    if (page >= STOCK_PERIOD_MAX_PAGES) {
+      throw new Error(
+        `Total stock held exceeds ${STOCK_PERIOD_MAX_PAGES * STOCK_PERIOD_PAGE} rows — export aborted to avoid a truncated report.`,
+      );
+    }
+    const start = page * STOCK_PERIOD_PAGE;
+    const { data, error } = await (supabase as any)
+      .rpc("rpc_stock_register_total_held", { p_from: from, p_to: to })
+      .range(start, start + STOCK_PERIOD_PAGE - 1);
+    if (error) throw new Error(error.message ?? "rpc_stock_register_total_held failed");
+    const rows = (data ?? []) as any[];
+    for (const r of rows) {
+      const code = String(r.item_code ?? r.item_id);
+      const num = (col: string) => {
+        const v = r[col];
+        const n = Number(v);
+        if (v === null || v === undefined || !Number.isFinite(n)) {
+          throw new Error(`rpc_stock_register_total_held returned a non-numeric ${col} for item ${code}`);
+        }
+        return n;
+      };
+      const row = {
+        item_id: r.item_id,
+        item_code: r.item_code ?? "",
+        drawing_number: r.drawing_number ?? null,
+        description: r.description ?? "",
+        item_type: r.item_type ?? "",
+        unit: r.unit ?? "",
+        item_status: r.item_status ?? "",
+        standard_cost: costs.get(r.item_id) ?? 0,
+      } as StockTotalHeldRow;
+      for (const k of TOTAL_HELD_NUMBERS) row[k] = num(k);
+      all.push(row);
+    }
+    if (rows.length < STOCK_PERIOD_PAGE) break;
+  }
+  // Same row rule as the In Store period export.
+  return all.filter((r) => {
+    const zero = isZeroTotalHeldRow(r);
+    if (r.item_status !== "active" && zero) return false;
+    return opts.includeZeroRows ? true : !zero;
+  });
+}

@@ -1441,6 +1441,189 @@ export function buildReorderGroupedWorkbook(
   return { workbook, filename: `Reorder_Sub-Assembly_Wise_${opts.date}.xlsx` };
 }
 
+// ── Stock Register — Total stock held (bank view, Dec 2026) ─────────────────────
+// One sheet from rpc_stock_register_total_held rows. Display only: the figures are
+// the RPC's own; this sums them for the TOTAL row and multiplies by standard cost
+// for values, at full precision (STOCK_REGISTER_STANDARDS §2.4). Never Closing Stock.
+
+export interface StockTotalHeldSheetInput {
+  title: string;
+  rows: Array<{
+    item_code: string;
+    drawing_number: string | null;
+    description: string;
+    item_type: string;
+    unit: string;
+    opening: number;
+    purchased: number;
+    produced: number;
+    consumed: number;
+    despatched: number;
+    scrapped: number;
+    adjustment: number;
+    closing: number;
+    closing_store: number;
+    closing_at_vendor: number;
+    closing_awaiting: number;
+    closing_wip: number;
+    closing_fg_ready: number;
+    standard_cost?: number;
+  }>;
+  includeValues?: boolean;
+  group?: { columnTitle: string; labels: string[] };
+}
+
+export const TOTAL_HELD_FORMULA =
+  "Closing = Opening + Purchased + Produced − Consumed − Despatched − Scrapped ± Adjustment";
+
+const TOTAL_HELD_FOOTNOTE =
+  "Counts stock until it is despatched, consumed or scrapped: Store, At Vendor, Awaiting Process, WIP and FG Ready added up. " +
+  "Moves between them (DC out and back, issues to work orders) cancel out. Adjustment = physical counts, opening-stock resets " +
+  "and manual corrections in the period. Material on a GRN not yet store-confirmed is not included. " +
+  "This is not Closing Stock — Closing Stock (Store only) is the In Store export.";
+
+const TOTAL_HELD_KEYS = [
+  "opening", "purchased", "produced", "consumed", "despatched", "scrapped", "adjustment", "closing",
+  "closing_store", "closing_at_vendor", "closing_awaiting", "closing_wip", "closing_fg_ready",
+] as const;
+
+export function buildStockTotalHeldWorkbook(
+  input: StockTotalHeldSheetInput,
+  opts: { companyName: string; from: string; to: string; generatedAt: string; fileSuffix?: string },
+): { workbook: XLSX.WorkBook; filename: string } {
+  const withValues = !!input.includeValues;
+  const group = input.group;
+  if (group && group.labels.length !== input.rows.length) {
+    throw new Error("Grouped stock export: one parent label is needed per row");
+  }
+  const g = group ? 1 : 0;
+  const nq = TOTAL_HELD_KEYS.length;
+  const headers = [
+    ...(group ? [group.columnTitle] : []),
+    "S.No", "Item Code", "Drawing No", "Description", "Type", "UOM",
+    "Opening", "Purchased", "Produced", "Consumed", "Despatched", "Scrapped", "Adjustment", "Closing",
+    "In Store", "At Vendor", "Awaiting Process", "WIP", "FG Ready",
+    ...(withValues ? ["Standard Cost (₹)", "Opening Value (₹)", "Closing Value (₹)"] : []),
+  ];
+  const ncols = headers.length;
+  const typeLabel = (t: string) => t.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
+  const tot: number[] = TOTAL_HELD_KEYS.map(() => 0);
+  let valOpen = 0, valClose = 0, noCostWithStock = 0;
+  const dataRows = input.rows.map((r, i) => {
+    const q = TOTAL_HELD_KEYS.map((k) => r[k]);
+    q.forEach((v, j) => (tot[j] += v));
+    const base = [
+      ...(group ? [group.labels[i]] : []),
+      i + 1, r.item_code, r.drawing_number ?? "", r.description, typeLabel(r.item_type), r.unit, ...q,
+    ];
+    if (!withValues) return base;
+    const c = r.standard_cost ?? 0;
+    valOpen += r.opening * c;
+    valClose += r.closing * c;
+    if (c === 0 && q.some((v) => v !== 0)) noCostWithStock++;
+    return [...base, c, r.opening * c, r.closing * c];
+  });
+  const totalsRow = [
+    ...(group ? [""] : []),
+    "", "TOTAL", "", "", "", "", ...tot,
+    ...(withValues ? ["", valOpen, valClose] : []),
+  ];
+  const valueNote = withValues
+    ? ` Value = quantity × standard cost (as on the Stock Register).${
+        noCostWithStock ? ` ${noCostWithStock} item(s) with stock/movement have no standard cost and are valued at ₹0.` : ""
+      }`
+    : "";
+  const groupNote = group
+    ? ` Rows are the direct BOM components of each ${group.columnTitle.toLowerCase()}; a component used in several is listed under each, so there is no grand total.`
+    : "";
+
+  const periodLabel = `${formatPlainDateIN(opts.from)} to ${formatPlainDateIN(opts.to)}`;
+  const aoa: any[][] = [
+    [opts.companyName],
+    [input.title],
+    [`Period: ${periodLabel}`],
+    [`Generated: ${opts.generatedAt}`],
+    [TOTAL_HELD_FORMULA],
+    [],
+    headers,
+    ...dataRows,
+    ...(group ? [] : [totalsRow]),
+    [],
+    [TOTAL_HELD_FOOTNOTE + valueNote + groupNote],
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+  const headerRow = 6;
+  const totalsIdx = group ? -1 : headerRow + 1 + dataRows.length;
+  const lastStyledIdx = group ? headerRow + dataRows.length : totalsIdx;
+  const footnoteIdx = lastStyledIdx + 2;
+  ws["!merges"] = [0, 1, 2, 3, 4, footnoteIdx].map((r) => ({ s: { r, c: 0 }, e: { r, c: ncols - 1 } }));
+
+  const blockStyles: Record<number, any> = {
+    0: { font: { bold: true, sz: 14, color: { rgb: "2D3282" } } },
+    1: { font: { bold: true, sz: 12 } },
+    2: { font: { italic: true, sz: 10, color: { rgb: "64748B" } } },
+    3: { font: { italic: true, sz: 10, color: { rgb: "64748B" } } },
+    4: { font: { bold: true, sz: 10, color: { rgb: "2D3282" } } },
+    [footnoteIdx]: { font: { italic: true, sz: 9, color: { rgb: "64748B" } }, alignment: { wrapText: true, vertical: "top" } },
+  };
+  for (const [r, s] of Object.entries(blockStyles)) {
+    const ref = XLSX.utils.encode_cell({ r: Number(r), c: 0 });
+    if (ws[ref]) ws[ref].s = s;
+  }
+
+  const firstQty = 6 + g;
+  const firstValue = firstQty + nq;
+  for (let r = headerRow; r <= lastStyledIdx; r++) {
+    for (let c = 0; c < ncols; c++) {
+      const cell: any = ws[XLSX.utils.encode_cell({ r, c })];
+      if (!cell) continue;
+      if (r === headerRow) {
+        cell.s = {
+          font: { bold: true, color: { rgb: "FFFFFF" }, sz: 11 },
+          fill: { fgColor: { rgb: c >= firstQty + 8 && c < firstValue ? "475569" : "2D3282" } },
+          alignment: { horizontal: "center", vertical: "center", wrapText: true },
+        };
+        continue;
+      }
+      const isNum = c >= firstQty;
+      const fmt = c >= firstValue ? RUPEE_FMT : PERIOD_QTY_FMT;
+      if (isNum && typeof cell.v === "number") {
+        cell.t = "n";
+        cell.z = fmt;
+      }
+      const isTotals = r === totalsIdx;
+      const isClosing = c === firstQty + 7;
+      const zebra = !isTotals && (r - headerRow - 1) % 2 === 1 ? { fill: { fgColor: { rgb: "F8FAFC" } } } : {};
+      cell.s = {
+        ...zebra,
+        alignment: { horizontal: isNum ? "right" : c === g ? "center" : "left", vertical: "center" },
+        ...(isNum ? { numFmt: fmt } : {}),
+        ...(isTotals || isClosing ? { font: { bold: true, sz: 11 } } : {}),
+        ...(isTotals ? { border: { top: { style: "medium", color: { rgb: "94A3B8" } } } } : {}),
+      };
+    }
+  }
+
+  const rowMeta: XLSX.RowInfo[] = [];
+  rowMeta[footnoteIdx] = { hpt: 42 };
+  ws["!rows"] = rowMeta;
+  ws["!cols"] = [
+    ...(group ? [36] : []), 6, 18, 18, 42, 14, 8,
+    ...TOTAL_HELD_KEYS.map(() => 13),
+    ...(withValues ? [16, 18, 18] : []),
+  ].map((wch) => ({ wch }));
+  ws["!freeze"] = { xSplit: 0, ySplit: headerRow + 1 };
+  ws["!margins"] = { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 };
+  (ws as any)["!pageSetup"] = { orientation: "landscape", fitToWidth: 1, fitToHeight: 0, scale: 100 };
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Total Held");
+  const filename = `Stock-Total-Held_${slugifyCompanyName(opts.companyName)}_${opts.from}_to_${opts.to}${opts.fileSuffix ?? ""}.xlsx`;
+  return { workbook: wb, filename };
+}
+
 // ── DC Returns — Goods Returned from Vendors (one row per GRN line) ────────────
 
 interface DcReturnsExportRowLike {
