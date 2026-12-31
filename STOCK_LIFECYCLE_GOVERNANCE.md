@@ -34,7 +34,7 @@ Verified live:
 
 Rules:
 
-1. **Closing stock = `stock_free` only.** WIP buckets are never included in closing stock or stock-position calculations. The Stock Register and its Excel export already follow this; never regress it.
+1. **Closing stock = `stock_free` only.** WIP buckets are never included in closing stock or stock-position calculations. The Stock Register and its Excel export already follow this; never regress it. The separate **Total stock held** export (bank view, `rpc_stock_register_total_held`, 31 Dec 2026) adds the buckets up on purpose and is never presented as closing stock — see STOCK_REGISTER_STANDARDS §1 rule 11.
 2. Bucket columns are **derived caches** of the ledger. Every write must go through the ledger RPC stack (`rpc_increment_stock_bucket` and the guarded RPCs). No direct `UPDATE items SET stock_free = ...` outside a deliberate, signed-off reconciliation.
 3. All bucket columns carry DB-level non-negative CHECK constraints. A change that would drive a bucket negative must **fail loudly** (`RAISE EXCEPTION`), never clamp silently (`GREATEST(0, ...)` / JS `Math.max`). Silent clamping is how the 78-item / 4,575-unit phantom-stock incident happened.
 
