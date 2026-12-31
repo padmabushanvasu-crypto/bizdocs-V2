@@ -4,7 +4,11 @@ import { useNavigate } from "react-router-dom";
 import { RefreshCw, Download } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { formatNumber } from "@/lib/gst-utils";
-import { exportToExcel, type ExportColumn } from "@/lib/export-utils";
+import { buildReorderGroupedWorkbook, downloadWorkbook, exportToExcel, type ExportColumn } from "@/lib/export-utils";
+import { groupAlertsBySubAssembly } from "@/lib/reorder-grouped-export";
+import { fetchBomStructure } from "@/lib/stock-period-scope";
+import { fetchCompanySettings } from "@/lib/settings-api";
+import { nowStampIST, todayIST } from "@/lib/date-ist";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -634,6 +638,58 @@ export function StockAlertsBoard({ companyId, fullHeight = false }: Props) {
     exportToExcel(data, columns, `Reorder_${view.slug}_${date}.xlsx`, "Reorder Alerts");
   };
 
+  // Current view, grouped under each parent sub-assembly (BD-0016). Reads the
+  // BOM only when clicked; the exports above are untouched.
+  const [groupedExporting, setGroupedExporting] = useState(false);
+  const handleGroupedExport = async () => {
+    if (groupedExporting) return;
+    setGroupedExporting(true);
+    try {
+      const [bom, company] = await Promise.all([fetchBomStructure(), fetchCompanySettings()]);
+      const grouped = groupAlertsBySubAssembly(filteredRows, bom);
+      const categoryLabel =
+        categoryFilter === "all" ? "All" : categoryFilter === "none" ? "Not set" : PROCUREMENT_INFO[categoryFilter].label;
+      const statusFilterLabel = activeFilter === "all" ? "All" : EXPORT_VIEWS[activeFilter].label;
+      const { workbook, filename } = buildReorderGroupedWorkbook(
+        grouped.map(({ row: r, group, usedIn, seeParent }) => ({
+          group,
+          item_code: r.item_code,
+          item_name: r.item_name,
+          type: ITEM_TYPE_LABELS[r.item_type] ?? r.item_type,
+          category: categoryShort(r.procurement_category),
+          severity: SEVERITY_LABELS[r.severity] ?? r.severity,
+          used_in: usedIn,
+          current_stock: r.current_stock ?? 0,
+          min_stock: r.min_stock ?? 0,
+          aimed_qty: r.aimed_stock ?? 0,
+          shortage: r.shortage ?? 0,
+          suggested_order: r.suggested_reorder_qty ?? 0,
+          on_order: r.on_order_qty ?? 0,
+          status: statusLabel(r),
+          po_no: r.po_numbers || "",
+          see_parent: seeParent,
+        })),
+        {
+          companyName: company?.company_name ?? "client",
+          generatedAt: nowStampIST(),
+          filters: `Status: ${statusFilterLabel} · Category: ${categoryLabel}`,
+          date: todayIST(),
+        },
+      );
+      downloadWorkbook(workbook, filename);
+      toast({ title: `Exported ${filteredRows.length} item${filteredRows.length === 1 ? "" : "s"} to ${filename}` });
+    } catch (err) {
+      console.error("[StockAlertsBoard] grouped export failed:", err);
+      toast({
+        title: "Export failed",
+        description: err instanceof Error ? err.message : String(err),
+        variant: "destructive",
+      });
+    } finally {
+      setGroupedExporting(false);
+    }
+  };
+
   // The action for one alert row — the same element in the table and in the
   // new layout, so there is one place that starts a PO or a work order.
   const renderAction = (row: StockAlertBoardRow) => {
@@ -846,6 +902,9 @@ row.actionedWith === "PO" ? (
                 <DropdownMenuItem onClick={() => handleExport("production_started")}>Production Started</DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={() => handleExport("current")}>Current view</DropdownMenuItem>
+                <DropdownMenuItem disabled={groupedExporting || filteredRows.length === 0} onClick={handleGroupedExport}>
+                  Current view, grouped by sub-assembly
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
             <button
