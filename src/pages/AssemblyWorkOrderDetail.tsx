@@ -194,7 +194,7 @@ export default function AssemblyWorkOrderDetail() {
     mutationFn: () => createMaterialIssueRequest(id!),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["awo-detail", id] });
-      queryClient.invalidateQueries({ queryKey: ["mirs", id] });
+      queryClient.invalidateQueries({ queryKey: ["mirs"] });
       toast({
         title: "Material Issue Request created",
         description: "Storekeeper notified.",
