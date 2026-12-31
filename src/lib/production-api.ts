@@ -172,7 +172,8 @@ export async function fetchAssemblyWorkOrders(filters: {
   }
   if (filters.month) {
     const start = `${filters.month}-01`;
-    const end = new Date(new Date(start).getFullYear(), new Date(start).getMonth() + 1, 0).toISOString().split('T')[0];
+    const [y, m] = filters.month.split("-").map(Number);
+    const end = `${filters.month}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
     query = query.gte("awo_date", start).lte("awo_date", end);
   }
 
@@ -853,7 +854,8 @@ export async function fetchMaterialIssueRequests(filters: {
   }
   if (filters.month) {
     const start = `${filters.month}-01`;
-    const end = new Date(new Date(start).getFullYear(), new Date(start).getMonth() + 1, 0).toISOString().split('T')[0];
+    const [y, m] = filters.month.split("-").map(Number);
+    const end = `${filters.month}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
     query = query.gte("request_date", start).lte("request_date", end);
   }
 
