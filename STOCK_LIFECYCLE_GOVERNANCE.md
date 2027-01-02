@@ -4,7 +4,7 @@
 
 **Written:** August 2026, from ~6 months of production operation, incident history, and live-schema verification against project `mclskjvrkopowusevuyk` (company `45c14753-4e54-4327-bf77-dd9fb72899dc`).
 
-**Audience:** Claude (chat), Claude Code, and any future engineer. Read this in full before designing or modifying anything in the procurement → production → dispatch chain.
+**Audience:** Claude (chat), Claude Code, and any future engineer. Read it in full before designing anything new in the procurement → production → dispatch chain, or changing two or more stages. For a single fix, read §0, §1, §4 and §5 plus the sections `docs/FIX-GUIDE.md` names for the module.
 
 ---
 
@@ -36,7 +36,7 @@ Rules:
 
 1. **Closing stock = `stock_free` only.** WIP buckets are never included in closing stock or stock-position calculations. The Stock Register and its Excel export already follow this; never regress it. The separate **Total stock held** export (bank view, `rpc_stock_register_total_held`, 31 Dec 2026) adds the buckets up on purpose and is never presented as closing stock — see STOCK_REGISTER_STANDARDS §1 rule 11.
 2. Bucket columns are **derived caches** of the ledger. Every write must go through the ledger RPC stack (`rpc_increment_stock_bucket` and the guarded RPCs). No direct `UPDATE items SET stock_free = ...` outside a deliberate, signed-off reconciliation.
-3. All bucket columns carry DB-level non-negative CHECK constraints. A change that would drive a bucket negative must **fail loudly** (`RAISE EXCEPTION`), never clamp silently (`GREATEST(0, ...)` / JS `Math.max`). Silent clamping is how the 78-item / 4,575-unit phantom-stock incident happened.
+3. The WIP and FG-ready columns carry DB-level non-negative CHECK constraints; `stock_free`, `stock_in_process` and `stock_awaiting_process` do not (verified live 2027-01-02: they are ledger-owned and the guards sit in the posting RPCs; `stock_free` may go negative only through a confirmed sub-assembly over-issue, §2 Stage D, or a signed-off correction). A change that would otherwise drive a bucket negative must **fail loudly** (`RAISE EXCEPTION`), never clamp silently (`GREATEST(0, ...)` / JS `Math.max`). Silent clamping is how the 78-item / 4,575-unit phantom-stock incident happened.
 
 ### 1.2 The state machine
 
@@ -153,7 +153,7 @@ Both live in `assembly_work_orders`, discriminated by `awo_type`. The type decid
 1. AWO raised via `rpc_create_awo` (atomic, advisory-lock dedup-guarded). No stock effect.
 2. **Material issue** via MIR (`rpc_confirm_material_issue` / `rpc_confirm_mir`): `assembly_issue`, `free → subassembly_wip` (or `in_fg_wip` per `awo_type`), advisory-locked per item, ledger-first, idempotent under re-submit, **cumulative-target contract** (partial issues accrue toward BOM requirement; the storekeeper's "amount to issue now" field converts to a cumulative target internally). When Store is short, the shortfall (`qty − max(Store,0)`) may be drawn from **finished** GRN-held lines only (§2 Stage B2). A sub-assembly issue may still go negative (confirmed over-issue, Oct 2026); an FG issue may not.
 3. BOM is the requirement source (`bom_lines`, fully populated quantities). **Open question, never verified: whether MIR snapshots the BOM at creation or reads it live** — treat any change touching this as requiring that discovery first.
-4. **Return / scrap** via `rpc_return_or_scrap_wip` / `returnAssemblyComponents`: capped at `issued − returned − damage`, tracks `returned_qty`, posts `assembly_return` (WIP → free) or `scrap_write_off` (WIP → scrap), bucket chosen by `awo_type`, ledger-first, idempotent.
+4. **Return / scrap** via `rpc_return_or_scrap_wip` / `returnAssemblyComponents`: capped at `issued − returned − damage`, tracks `returned_qty`, posts `assembly_return` (WIP → free) or `scrap_write_off` (WIP → scrap), bucket chosen by `awo_type`, ledger-first, idempotent. **Known defect (verified live 2027-01-02):** `rpc_return_or_scrap_wip` does not look at `awo_type`. It always uses the sub-assembly bucket and clamps with `GREATEST(0, …)`, so a finished-good return lands in the wrong bucket. Needs its own signed-off fix.
 5. **Acceptance** via `rpc_accept_awo_and_produce`: consumes components (`assembly_consumption`, WIP → `consumed`) and produces output (`assembly_output`, `null → free` for sub-assemblies, `null → in_fg_ready` for FGs). Verified live 2026-10-03: no silent clamping — it raises if the WIP bucket is short of the consumable quantity (WIP/ledger drift).
 6. **Deletion** via `rpc_delete_awo`: state-machine-aware soft delete (`deleted_at`). Draft = simple delete; in-progress/awaiting-store = WIP return per disposition; **completed = component reversal via `assembly_return` with `consumed → free`** and output reversal. The delete dialog sends `reverseOutput=true` for completed WOs and offers a Keep/Return choice for the consumed components (default Keep = components stay consumed; Return posts `consumed → free`). All AWO list/stat queries must filter `deleted_at IS NULL`.
 
@@ -188,7 +188,7 @@ This is where the pipes entangle. For every stage, the reverse paths and their k
 
 ### 3.1 The destructive-edit pattern (systemic, two confirmed instances)
 
-**PO edit** (`replace_po_line_items`) and **DC edit** both use DELETE + re-INSERT of line items. Consequences, confirmed in production:
+**PO edit** (`replace_po_line_items`) and **DC edit** both used DELETE + re-INSERT of line items. **Since then:** the PO function updates lines in place by serial number and deletes only removed lines (verified live 2027-01-02), and GRN-referenced DC lines are updated in place (§3.8). The function saves **only the columns it lists**, so a new PO line field must be added there as well as in the create payload. Consequences of the old pattern, confirmed in production:
 
 - FK links from existing GRN lines are severed (`ON DELETE SET NULL`) → broken received-quantity rollups (PO-26-27/354, /350, /235 incidents).
 - Column defaults reset on re-insert (e.g. `rate_basis`), so every persistent value must be threaded through **both** create and update payloads.
@@ -200,9 +200,11 @@ This is where the pipes entangle. For every stage, the reverse paths and their k
 
 GRN `ordered_qty` is snapshotted at GRN creation, never re-read. Editing a PO line quantity after a GRN exists therefore does not propagate; the unblock is a new GRN reading live quantities. This stored-vs-derived divergence is a recurring root-cause class — before storing any derived value, justify why it can't be computed live, and if stored, name its single owner.
 
-### 3.3 Opening-stock edit bug (systemic, uninvestigated)
+### 3.3 Opening-stock edit bug (closed 2026-09-18; history remains)
 
-The opening-stock edit flow **appends a full new ledger row on every correction instead of posting a delta.** Consequence: ledger SUM is inflated/noisy across hundreds of items while `items.stock_free` is usually correct. Until root-caused: **for opening-stock-affected items, `stock_free` is the more reliable figure and the ledger SUM is not evidence of drift by itself.** Never "reconcile" such an item by trusting the SUM.
+**Closed:** `opening_stock` rows are "stock is now X" anchors that `rpc_stock_position_as_of` reads as the base, and the database refuses a second manual opening-stock entry on an item with history (verified live 2027-01-02). Corrections go through Physical Count. For old rows, a plain ledger SUM is still misleading: use `rpc_stock_position_as_of`.
+
+Before the fix, the opening-stock edit flow **appended a full new ledger row on every correction instead of posting a delta.** Consequence: ledger SUM is inflated/noisy across hundreds of items while `items.stock_free` is usually correct. **For opening-stock-affected items the ledger SUM is not evidence of drift by itself.** Never "reconcile" such an item by trusting the SUM.
 
 ### 3.4 DC deletion / cancellation
 
@@ -288,7 +290,6 @@ Each of these is known, parked, and awaiting its own dedicated session. Encounte
 - **Item `f2df02c0` (230331 U V2)**: ledger drift from historical DC double-posting; needs physical-count reconciliation.
 - **Item `230237`**: 881 stranded units on an inactive record.
 - **SA-WO-2627-179–182**: four phantom WOs; reversal blocked on physical gear-box count (+4 compensation ambiguity, §3.5); frontend disposition-radio gap.
-- **Opening-stock append bug**: systemic ledger inflation; root cause uninvestigated (§3.3).
 - **GRN-1 / GRN-245 (MS Bright Bar, 54 KGS)**: store-confirmed but never posted; backfill teed up, not executed.
 - **V-item family** (V869, V876, V904, V907 A, V923 A) and parked dedup clusters (E98, E277, E106, E119, E309, E310, ~23 others): duplicate rows with conflicting stock.
 - **INS-3 sheet**: 71 items absent from items master.
