@@ -12,6 +12,7 @@ export interface POLineItem {
   unit: string;
   quantity_2?: number | null;
   unit_2?: string | null;
+  rate_basis?: "primary" | "alternate";
   unit_price: number;
   delivery_date?: string;
   line_total: number;
@@ -223,6 +224,7 @@ export async function createPurchaseOrder({ po, lineItems }: CreatePOData) {
       item_id: item.item_id || null,
       drawing_number: item.drawing_number || null, quantity: item.quantity, unit: item.unit,
       quantity_2: item.quantity_2 ?? null, unit_2: item.unit_2 ?? null,
+      rate_basis: item.rate_basis ?? "primary",
       unit_price: item.unit_price, delivery_date: item.delivery_date || null,
       line_total: item.line_total, gst_rate: item.gst_rate, hsn_sac_code: item.hsn_sac_code || null,
     }));
@@ -310,6 +312,7 @@ export async function updatePurchaseOrder(id: string, { po, lineItems }: CreateP
       item_id: item.item_id ?? null,
       quantity_2: item.quantity_2 ?? null,
       unit_2: item.unit_2 ?? null,
+      rate_basis: item.rate_basis ?? "primary",
     })),
   });
 

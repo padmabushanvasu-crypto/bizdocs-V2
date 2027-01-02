@@ -721,10 +721,10 @@ export default function PurchaseOrderDetail() {
                     </td>
                     <td className="px-3 py-2 text-sm text-slate-700 border-b border-slate-100 text-right tabular-nums font-mono">{formatNumber(item.quantity ?? 0)}</td>
                     <td className="px-3 py-2 text-sm text-slate-700 border-b border-slate-100 text-left">{item.unit}</td>
-                    <td className={`px-3 py-2 text-sm text-slate-700 border-b border-slate-100 text-right tabular-nums font-mono${altPrintHidden}`}>{Number(item.quantity_2) > 0 ? formatNumber(item.quantity_2) : "—"}</td>
-                    <td className={`px-3 py-2 text-sm text-slate-700 border-b border-slate-100 text-left${altPrintHidden}`}>{Number(item.quantity_2) > 0 ? (item.unit_2 || "—") : "—"}</td>
+                    <td className={`px-3 py-2 text-sm text-slate-700 border-b border-slate-100 text-right tabular-nums font-mono${(item as any).rate_basis === "alternate" ? "" : altPrintHidden}`}>{Number(item.quantity_2) > 0 ? formatNumber(item.quantity_2) : "—"}</td>
+                    <td className={`px-3 py-2 text-sm text-slate-700 border-b border-slate-100 text-left${(item as any).rate_basis === "alternate" ? "" : altPrintHidden}`}>{Number(item.quantity_2) > 0 ? (item.unit_2 || "—") : "—"}</td>
                     <td className="px-3 py-2 text-sm text-slate-700 border-b border-slate-100 text-center tabular-nums font-mono">{item.delivery_date ? new Date(item.delivery_date).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—"}</td>
-                    {!hideCosts && <td className="px-3 py-2 text-sm text-slate-700 border-b border-slate-100 text-right tabular-nums font-mono">{isForeignPO ? `${poCurrencySymbol}${Number(item.unit_price).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : formatCurrency(item.unit_price)}</td>}
+                    {!hideCosts && <td className="px-3 py-2 text-sm text-slate-700 border-b border-slate-100 text-right tabular-nums font-mono">{isForeignPO ? `${poCurrencySymbol}${Number(item.unit_price).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : formatCurrency(item.unit_price)}<div className="text-[10px] text-muted-foreground">/ {(item as any).rate_basis === "alternate" && Number(item.quantity_2) > 0 ? (item.unit_2 || "alt") : item.unit}</div></td>}
                     {!hideCosts && <td className="px-3 py-2 text-sm text-slate-700 border-b border-slate-100 text-right tabular-nums font-mono">{isForeignPO ? `${poCurrencySymbol}${Number(item.line_total).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : formatCurrency(item.line_total)}</td>}
                   </tr>
                 );
