@@ -33,7 +33,7 @@ Large files: search inside, don't read whole. `GRNDetail.tsx` is about 4,500 lin
 
 | The team says | Check first | Seen in |
 |---|---|---|
-| "GRN can't be confirmed", "Insufficient in_process stock" | At Vendor for the item is lower than what is coming back. Usually an old double posting, a mixed-unit DC, or a receipt booked another way, not the current GRN. Trace that item, then one correcting ledger entry after a dry run. **Don't remove the check.** Run §3 A for others that will fail | GRN 2659, 3221, 3413, 3414, 3465, 3049, 3442 |
+| "GRN can't be confirmed", "Insufficient in_process stock" | At Vendor for the item is lower than what is coming back. Usually an old double posting (a GRN from before the 28 Jul 2026 correction, store-confirmed after it), a mixed-unit DC, or a receipt booked another way, not the current GRN. Trace that item, then one correcting ledger entry after a dry run. If Store was counted since, correct At Vendor only; otherwise move it from Store. **Don't remove the check.** Run §3 A for others that will fail | GRN 2659, 3221, 3413, 3414, 3465, 3049, 3442 |
 | "Accepted, but not in Store stock" | It may be in **Awaiting next process**: GRN not Final and the route has an outside step left. Check the route, then the bucket | BD-0014 |
 | Store is negative | For sub-assembly parts this is allowed (confirmed over-issue). Look for a DC return not booked, a duplicate item splitting stock, or late entry | 230206, 230207, V869 |
 | Stock is on the wrong item | Two active items with the same code. There is no unique index on `item_code` | V869, 230370 G R0 |
@@ -48,20 +48,26 @@ Deeper history: `grep` the symptom in `ERP-ENGINEERING-KNOWLEDGE/03-FAILURE-CATA
 
 ## 3. Ready checks (read-only)
 
-**A. Returned lines that will fail store confirm** (At Vendor is less than what is waiting; plain lines only)
+**A. Returned lines that will fail store confirm** (At Vendor is less than what is waiting; plain lines only). For like-for-like returns the stock comes from the item that was **sent**. `counted since` = Store was counted after the GRN arrived: the goods may already be in Store stock, so **confirming can count them twice**. Check the counts before unblocking.
 ```sql
 with w as (
-  select i.item_code, i.stock_in_process as at_vendor, g.grn_number,
-         public._grn_line_held_available(gl.id) as waiting
+  select coalesce(s.id, i.id) as item_id, coalesce(s.item_code, i.item_code) as item_code,
+         coalesce(s.stock_in_process, i.stock_in_process) as at_vendor,
+         g.grn_number, public._grn_line_held_available(gl.id) as waiting,
+         exists (select 1 from physical_counts pc where pc.item_id = gl.item_id
+                 and pc.status = 'approved' and pc.reviewed_at > g.created_at) as counted_since
   from grn_line_items gl
   join grns g on g.id = gl.grn_id
   join items i on i.id = gl.item_id
   join dc_line_items d on d.id = gl.dc_line_item_id
+  left join items s on s.id = d.item_id and d.item_id <> gl.item_id
   where g.company_id = '45c14753-4e54-4327-bf77-dd9fb72899dc'
     and g.status not in ('deleted','cancelled') and g.grn_stage = 'awaiting_store'
-    and d.job_card_id is null and not coalesce(gl.store_confirmed, false))
-select item_code, max(at_vendor) at_vendor, sum(waiting) waiting, string_agg(distinct grn_number, ', ') grns
-from w where waiting > 0 group by item_code having max(at_vendor) < sum(waiting) - 0.001;
+    and d.job_card_id is null and not coalesce(gl.store_confirmed, false)
+    and not public._grn_line_is_transform(d.item_id, gl.item_id))
+select item_code, max(at_vendor) at_vendor, sum(waiting) waiting,
+       string_agg(distinct grn_number || case when counted_since then ' (counted since)' else '' end, ', ') grns
+from w where waiting > 0 group by item_id, item_code having max(at_vendor) < sum(waiting) - 0.001;
 ```
 
 **B. Which functions write or mention a column** (before adding or changing one)
