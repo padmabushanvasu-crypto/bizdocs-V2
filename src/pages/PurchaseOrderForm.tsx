@@ -3,6 +3,7 @@ import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Search, Info, ChevronDown, ChevronLeft, Lock, CheckCircle2, AlertTriangle } from "lucide-react";
 import { ItemSuggest } from "@/components/ItemSuggest";
+import { computePOLineTotal, effectiveRateBasis } from "@/lib/po-line-amount";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -64,6 +65,7 @@ function emptyLineItem(serial: number): POLineItem {
     unit: "NOS",
     quantity_2: null,
     unit_2: null,
+    rate_basis: "primary",
     unit_price: 0,
     line_total: 0,
     gst_rate: 18,
@@ -490,8 +492,11 @@ export default function PurchaseOrderForm() {
       items.map((item, i) => {
         if (i !== index) return item;
         const updated = { ...item, [field]: value };
-        if (field === "quantity" || field === "unit_price") {
-          updated.line_total = Math.round(updated.quantity * updated.unit_price * 100) / 100;
+        if (field === "quantity_2" && !(Number(updated.quantity_2) > 0)) {
+          updated.rate_basis = "primary";
+        }
+        if (field === "quantity" || field === "quantity_2" || field === "unit_price" || field === "rate_basis") {
+          updated.line_total = computePOLineTotal(updated);
         }
         return updated;
       })
@@ -641,6 +646,7 @@ export default function PurchaseOrderForm() {
             serial_number: idx + 1,
             gst_rate: effectiveGstRate,
             unit_2: hasAltQty ? (i.unit_2 || "NOS") : null,
+            rate_basis: effectiveRateBasis(i),
           };
         });
 
@@ -700,6 +706,10 @@ export default function PurchaseOrderForm() {
   const handleSave = (status: string) => {
     if (!selectedVendor) {
       toast({ title: "Vendor required", description: "Please select a vendor.", variant: "destructive" });
+      return;
+    }
+    if (lineItems.some((i) => i.description.trim() && i.rate_basis === "alternate" && !(Number(i.quantity_2) > 0))) {
+      toast({ title: "Alt. Qty required", description: "Alternate basis needs an Alt. Qty greater than 0.", variant: "destructive" });
       return;
     }
     if (!lineItems.some((i) => i.description.trim())) {
@@ -1296,6 +1306,21 @@ export default function PurchaseOrderForm() {
                       </Select>
                     ) : (
                       <span className="text-xs text-muted-foreground">—</span>
+                    )}
+                    {(item.quantity_2 ?? 0) > 0 && (
+                      <div className="flex mt-1 rounded border border-slate-200 overflow-hidden text-[10px]">
+                        {(["primary", "alternate"] as const).map((b) => (
+                          <button
+                            key={b}
+                            type="button"
+                            title="Basis: price is per this unit"
+                            onClick={() => updateLineItem(index, "rate_basis", b)}
+                            className={`flex-1 px-1 py-0.5 ${(item.rate_basis ?? "primary") === b ? "bg-blue-600 text-white" : "bg-white text-slate-600"}`}
+                          >
+                            {b === "primary" ? "Primary" : "Alternate"}
+                          </button>
+                        ))}
+                      </div>
                     )}
                   </td>
                   <td className="p-0 w-28">
